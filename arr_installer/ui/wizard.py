@@ -385,7 +385,13 @@ def _prompt_vpn_config(
 
     default_subnet = lan_subnet_for_ip(sys_info.primary_ip)
     prev_subnet = prev.outbound_subnets
-    if not prev_subnet or prev_subnet == "192.168.0.0/16,10.0.0.0/8,172.16.0.0/12":
+    # Only a subnet saved with VPN enabled is the user's choice; a fresh or VPN-off state
+    # just carries the schema default, which may not even contain this host's LAN.
+    if (
+        not prev.enabled
+        or not prev_subnet
+        or prev_subnet == "192.168.0.0/16,10.0.0.0/8,172.16.0.0/12"
+    ):
         prev_subnet = default_subnet
 
     return VpnConfig(

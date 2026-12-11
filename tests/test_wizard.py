@@ -489,18 +489,21 @@ def test_vpn_mode_preselects_qbittorrent(script: Script) -> None:
     assert "protonvpn (WIREGUARD, location=Auto, Port Forwarding=ON)" in out
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="FINDING: on a fresh interactive install the previous VpnConfig() default "
-    "'192.168.0.0/16' is never empty, so the detected LAN subnet is ignored. A host on a "
-    "10.x LAN gets FIREWALL_OUTBOUND_SUBNETS that exclude its own LAN (the --config path "
-    "does use lan_subnet_for_ip).",
-)
 def test_vpn_fresh_install_uses_detected_lan_subnet(script: Script) -> None:
     _vpn_script(script, "qbittorrent")
     _with_password(script)
     script.answer("WireGuard Private Key", "k")
     result = run_wizard(SystemInfoFactory(primary_ip="10.0.5.7"), None, _console())
+    assert result.state.vpn.outbound_subnets == "10.0.5.0/24"
+
+
+def test_vpn_enabled_on_rerun_uses_detected_lan_subnet(script: Script) -> None:
+    existing = StackStateFactory(apps=["qbittorrent"], vpn=VpnConfigFactory(enabled=False))
+    script.answer("Choose your installation mode", "vpn")
+    script.answer("Set or update the unified Web UI", False)
+    script.answer("WireGuard Private Key", "k")
+    result = run_wizard(SystemInfoFactory(primary_ip="10.0.5.7"), existing, _console())
+    assert result.state.vpn.enabled
     assert result.state.vpn.outbound_subnets == "10.0.5.0/24"
 
 

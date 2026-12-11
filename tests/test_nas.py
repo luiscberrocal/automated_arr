@@ -96,15 +96,36 @@ def test_fstab_removal_preserves_unmanaged_lines(fstab: str, entry: str) -> None
     assert removed == "\n".join(expected) + "\n"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="FINDING: a BEGIN marker without a matching END marker silently drops "
-    "every following fstab line (e.g. the root filesystem entry).",
-)
 def test_fstab_unterminated_managed_block_keeps_later_lines() -> None:
     fstab = f"{FSTAB_BEGIN_MARKER}\nold-entry\nUUID=root / ext4 defaults 0 1\n"
     out = update_fstab_managed_block(fstab, None)
     assert "UUID=root / ext4 defaults 0 1" in out
+
+
+def test_fstab_unterminated_block_drops_only_stray_marker_and_appends_new_block() -> None:
+    fstab = f"UUID=boot /boot vfat 0 2\n{FSTAB_BEGIN_MARKER}\nUUID=root / ext4 defaults 0 1\n"
+    out = update_fstab_managed_block(fstab, "nas:/media /mnt/media nfs 0 0")
+    assert out == (
+        "UUID=boot /boot vfat 0 2\n"
+        "UUID=root / ext4 defaults 0 1\n"
+        "\n"
+        f"{FSTAB_BEGIN_MARKER}\n"
+        "nas:/media /mnt/media nfs 0 0\n"
+        f"{FSTAB_END_MARKER}\n"
+    )
+
+
+def test_fstab_repeated_begin_keeps_lines_before_second_begin() -> None:
+    fstab = (
+        f"{FSTAB_BEGIN_MARKER}\nUUID=root / ext4 defaults 0 1\n"
+        f"{FSTAB_BEGIN_MARKER}\nold-entry\n{FSTAB_END_MARKER}\n"
+    )
+    assert update_fstab_managed_block(fstab, None) == "UUID=root / ext4 defaults 0 1\n"
+
+
+def test_fstab_terminated_block_is_still_removed() -> None:
+    fstab = f"UUID=root / ext4 defaults 0 1\n{FSTAB_BEGIN_MARKER}\nold\n{FSTAB_END_MARKER}\n"
+    assert update_fstab_managed_block(fstab, None) == "UUID=root / ext4 defaults 0 1\n"
 
 
 # ---------- build_fstab_entry

@@ -213,16 +213,24 @@ def update_fstab_managed_block(
     """Insert, replace, or remove the managed arr-stack mount block in fstab text."""
     lines = fstab_content.splitlines()
     out: list[str] = []
-    skipping = False
+    # Lines seen since a BEGIN marker; dropped only once the matching END marker is found.
+    pending: list[str] | None = None
     for line in lines:
         if line.strip() == FSTAB_BEGIN_MARKER:
-            skipping = True
+            if pending is not None:
+                out.extend(pending)
+            pending = []
             continue
         if line.strip() == FSTAB_END_MARKER:
-            skipping = False
+            pending = None
             continue
-        if not skipping:
+        if pending is not None:
+            pending.append(line)
+        else:
             out.append(line)
+    # An unterminated block is not ours to delete: keep everything after the stray BEGIN.
+    if pending is not None:
+        out.extend(pending)
 
     # Trim trailing blank lines cleanly before re-appending
     while out and out[-1] == "":
