@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 import httpx
 import pytest
@@ -20,7 +20,7 @@ Handler = Callable[[httpx.Request], httpx.Response]
 class FakeRegistry:
     """Routes requests by full URL (without query) and records every request seen."""
 
-    def __init__(self, routes: dict[str, Handler | httpx.Response]) -> None:
+    def __init__(self, routes: Mapping[str, Handler | httpx.Response]) -> None:
         self.routes = routes
         self.requests: list[httpx.Request] = []
 
