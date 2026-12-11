@@ -35,7 +35,7 @@ from arr_installer.models import (
     StorageConfig,
     VpnConfig,
 )
-from arr_installer.parsing import is_ascii_digits
+from arr_installer.parsing import has_parent_segment, is_ascii_digits
 from arr_installer.schemas import WizardResult
 from arr_installer.state import diff_states
 from arr_installer.system.nas import (
@@ -713,6 +713,11 @@ def _prompt_nas_storage(
                 questionary.text(
                     "Optional subfolder inside the NAS share (leave empty to use share root):",
                     default=default_sub,
+                    validate=lambda v: (
+                        "Subfolder must stay inside the share (no '..')"
+                        if has_parent_segment(v)
+                        else True
+                    ),
                     style=_STYLE,
                 )
             )

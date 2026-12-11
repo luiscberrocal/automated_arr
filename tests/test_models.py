@@ -13,6 +13,7 @@ from arr_installer.models import NasConfig, StackState, StorageConfig, VpnConfig
 from arr_installer.state import diff_states, load_state, save_state
 from hypothesis import given
 from hypothesis import strategies as st
+from pydantic import ValidationError
 
 from tests.factories import (
     NasConfigFactory,
@@ -117,13 +118,15 @@ def test_nas_media_root_lexically_under_mount_point(nas: NasConfig) -> None:
     assert Path(nas.media_root()).is_relative_to(Path(nas.mount_point))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="FINDING: subfolder is not sanitised, so '..' segments make the media root "
-    "resolve outside the NAS mount point (e.g. '/mnt/media/..' -> '/mnt').",
-)
-def test_nas_media_root_cannot_escape_mount_point() -> None:
-    nas = NasConfigFactory(mount_point="/mnt/media", subfolder="../etc")
+@pytest.mark.parametrize("subfolder", ["..", "../etc", "/../etc", "arr/../../etc", "arr/.."])
+def test_nas_subfolder_with_parent_segment_is_rejected(subfolder: str) -> None:
+    with pytest.raises(ValidationError, match="subfolder"):
+        NasConfigFactory(mount_point="/mnt/media", subfolder=subfolder)
+
+
+@pytest.mark.parametrize("subfolder", ["", "arr", "/arr/", "a/b", "..arr", "arr..", "a/./b"])
+def test_nas_media_root_stays_inside_mount_point(subfolder: str) -> None:
+    nas = NasConfigFactory(mount_point="/mnt/media", subfolder=subfolder)
     resolved = Path(os.path.normpath(nas.media_root()))
     assert resolved.is_relative_to(Path("/mnt/media"))
 

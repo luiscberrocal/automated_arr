@@ -354,6 +354,9 @@ def test_nas_nfs_share_with_local_ssd_incomplete(
     )
     assert storage.nas.subfolder == "arr" and storage.nas.smb_username == ""
     assert storage.media_root == "/mnt/nas/arr"
+    prompt = next(p for p in script.asked if "Optional subfolder" in p.message)
+    assert prompt.kwargs["validate"]("arr") is True
+    assert "inside the share" in prompt.kwargs["validate"]("../etc")
     assert storage.sabnzbd_incomplete_mode == "local_ssd"
     assert storage.sabnzbd_local_incomplete_path == "/opt/incomplete"
     out = console.export_text()

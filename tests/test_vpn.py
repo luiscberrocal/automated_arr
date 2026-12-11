@@ -96,15 +96,14 @@ def test_parse_keys_are_case_insensitive_and_values_keep_equals() -> None:
     assert parsed == {"private_key": "abc==", "public_key": "def="}
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="FINDING: an unbracketed IPv6 endpoint without a port is split on its last ':' "
-    "and the tail is taken as the port.",
-)
 def test_parse_bare_ipv6_endpoint_without_port() -> None:
     parsed = parse_wireguard_conf("Endpoint = 2001:db8::1")
     assert parsed.get("endpoint_ip") == "2001:db8::1"
     assert "endpoint_port" not in parsed
+
+
+def test_parse_bracketed_ipv6_endpoint_without_port() -> None:
+    assert parse_wireguard_conf("Endpoint = [2001:db8::1]") == {"endpoint_ip": "2001:db8::1"}
 
 
 _key = st.from_regex(r"[A-Za-z0-9+/]{4,44}={0,2}", fullmatch=True)
@@ -230,11 +229,6 @@ def test_secret_env_only_contains_protocol_keys(
     assert all(k.startswith(prefix) for k in env)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="FINDING (minor): whitespace-only secrets pass the truthiness check and are then "
-    "stripped, writing blank WIREGUARD_*/OPENVPN_USER values (or a bare '+pmp' user).",
-)
 @example(
     vpn_type="wireguard",
     provider="protonvpn",
@@ -249,6 +243,23 @@ def test_secret_env_never_writes_blank_values(
     for key, value in env.items():
         if key != "OPENVPN_PASSWORD":
             assert value not in ("", "+pmp"), key
+
+
+def test_whitespace_openvpn_user_writes_no_bare_pmp_user() -> None:
+    env = _secret_env(
+        "openvpn",
+        "protonvpn",
+        True,
+        RuntimeSecrets(vpn_openvpn_user="  ", vpn_openvpn_password="p"),
+    )
+    assert env == {"OPENVPN_PASSWORD": "p"}
+
+
+def test_secret_env_strips_surrounding_whitespace() -> None:
+    env = _secret_env(
+        "wireguard", "protonvpn", False, RuntimeSecrets(vpn_wireguard_private_key=" key\n")
+    )
+    assert env == {"WIREGUARD_PRIVATE_KEY": "key"}
 
 
 # ---------- env file & custom config

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from arr_installer.parsing import is_ascii_digits
+from arr_installer.parsing import has_parent_segment, is_ascii_digits
 
 
 @pytest.mark.parametrize(
@@ -25,3 +25,21 @@ def test_superscript_digit_passes_isdigit_but_crashes_int() -> None:
     assert "²".isdigit()
     with pytest.raises(ValueError):
         int("²")
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("..", True),
+        ("../etc", True),
+        ("/a/../b", True),
+        (" .. ", True),
+        ("", False),
+        ("a/b", False),
+        ("..a", False),
+        ("a..", False),
+        ("./a", False),
+    ],
+)
+def test_has_parent_segment(path: str, expected: bool) -> None:
+    assert has_parent_segment(path) is expected

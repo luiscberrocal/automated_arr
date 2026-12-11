@@ -146,11 +146,18 @@ def parse_wireguard_conf(conf_text: str) -> dict[str, str]:
         elif k == "presharedkey":
             parsed["preshared_key"] = v
         elif k == "endpoint":
-            if ":" in v:
-                host_part, port_part = v.rsplit(":", 1)
-                parsed["endpoint_ip"] = host_part.strip("[]")
+            if v.startswith("["):
+                # Bracketed IPv6, with or without a port: [2001:db8::1]:51820
+                host_part, _, rest = v[1:].partition("]")
+                parsed["endpoint_ip"] = host_part
+                if rest.startswith(":"):
+                    parsed["endpoint_port"] = rest[1:].strip()
+            elif v.count(":") == 1:
+                host_part, port_part = v.split(":", 1)
+                parsed["endpoint_ip"] = host_part
                 parsed["endpoint_port"] = port_part.strip()
             else:
+                # A bare host, or an unbracketed IPv6 address, which cannot carry a port.
                 parsed["endpoint_ip"] = v
     return parsed
 
@@ -185,22 +192,23 @@ def build_gluetun_secret_env(
 ) -> dict[str, str]:
     """Build secret-only environment variables for root-only `/etc/arr-stack/.gluetun.env`."""
     env: dict[str, str] = {}
+
+    def put(key: str, value: str | None) -> None:
+        # Strip first, then check: a whitespace-only secret must not become a blank variable.
+        value = (value or "").strip()
+        if value:
+            env[key] = value
+
     if vpn.vpn_type == "wireguard":
-        if secrets.vpn_wireguard_private_key:
-            env["WIREGUARD_PRIVATE_KEY"] = secrets.vpn_wireguard_private_key.strip()
-        if secrets.vpn_wireguard_addresses:
-            env["WIREGUARD_ADDRESSES"] = secrets.vpn_wireguard_addresses.strip()
-        if secrets.vpn_wireguard_public_key:
-            env["WIREGUARD_PUBLIC_KEY"] = secrets.vpn_wireguard_public_key.strip()
-        if secrets.vpn_wireguard_endpoint_ip:
-            env["WIREGUARD_ENDPOINT_IP"] = secrets.vpn_wireguard_endpoint_ip.strip()
-        if secrets.vpn_wireguard_endpoint_port:
-            env["WIREGUARD_ENDPOINT_PORT"] = secrets.vpn_wireguard_endpoint_port.strip()
-        if secrets.vpn_wireguard_preshared_key:
-            env["WIREGUARD_PRESHARED_KEY"] = secrets.vpn_wireguard_preshared_key.strip()
+        put("WIREGUARD_PRIVATE_KEY", secrets.vpn_wireguard_private_key)
+        put("WIREGUARD_ADDRESSES", secrets.vpn_wireguard_addresses)
+        put("WIREGUARD_PUBLIC_KEY", secrets.vpn_wireguard_public_key)
+        put("WIREGUARD_ENDPOINT_IP", secrets.vpn_wireguard_endpoint_ip)
+        put("WIREGUARD_ENDPOINT_PORT", secrets.vpn_wireguard_endpoint_port)
+        put("WIREGUARD_PRESHARED_KEY", secrets.vpn_wireguard_preshared_key)
     else:
-        if secrets.vpn_openvpn_user:
-            user = secrets.vpn_openvpn_user.strip()
+        user = (secrets.vpn_openvpn_user or "").strip()
+        if user:
             # ProtonVPN OpenVPN requires +pmp suffix for NAT-PMP port forwarding
             if vpn.provider == "protonvpn" and vpn.port_forwarding and not user.endswith("+pmp"):
                 user = f"{user}+pmp"

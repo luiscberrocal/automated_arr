@@ -29,6 +29,8 @@ from pydantic import (
     model_validator,
 )
 
+from arr_installer.parsing import has_parent_segment
+
 StorageMode = Literal["local", "nas"]
 NasProtocol = Literal["nfs", "smb"]
 IncompleteMode = Literal["media_root", "local_ssd"]
@@ -103,6 +105,13 @@ class NasConfig(Schema):
         description="SMB login name; the password lives only in RuntimeSecrets.smb_password.",
     )
     smb_guest: bool = Field(default=False, description="Mount the SMB share as guest.")
+
+    @field_validator("subfolder")
+    @classmethod
+    def _subfolder_stays_inside_mount(cls, value: str) -> str:
+        if has_parent_segment(value):
+            raise ValueError("'subfolder' must stay inside the mount point (no '..' segments)")
+        return value
 
     def media_root(self) -> str:
         """Absolute media root: the mount point plus the optional subfolder."""
