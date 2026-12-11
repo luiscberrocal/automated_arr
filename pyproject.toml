@@ -36,7 +36,7 @@ arr-installer = "arr_installer.cli:main"
 include = ["arr_installer*"]
 
 [tool.setuptools.package-data]
-"arr_installer.docker" = ["templates/*.j2"]
+"arr_installer.docker" = ["templates/*.j2", "images.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

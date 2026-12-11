@@ -39,3 +39,11 @@ version:
 # Bump the version: just bump patch|minor|major
 bump part:
     uv run bump-my-version bump {{part}}
+
+# Check pinned container images (arr_installer/docker/images.toml) against upstream
+images-check:
+    uv run python -m arr_installer.docker.image_check
+
+# Rewrite stale image pins in images.toml to the newest upstream versions
+images-update:
+    uv run python -m arr_installer.docker.image_check --update

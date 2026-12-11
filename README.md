@@ -126,3 +126,19 @@ python3 -m venv .venv
 # With coverage report
 .venv/bin/pytest --cov
 ```
+
+### Container image versions
+
+Images are never pulled as `latest`. Every image is pinned to an explicit release tag in
+[`arr_installer/docker/images.toml`](arr_installer/docker/images.toml), and the compose
+template reads its pins from that file.
+
+```bash
+just images-check    # compare every pin with upstream; exits 1 if any are stale
+just images-update   # rewrite stale tags in images.toml (then re-run tests and commit)
+```
+
+linuxserver.io images are checked against the version label of their `latest` build.
+All other images are checked against their highest stable `X.Y.Z` tag. Recyclarr stays on
+major 8 (`major = 8`), because `recyclarr.yml.j2` targets the v8 config schema. The check
+reports any newer major as informational only.
