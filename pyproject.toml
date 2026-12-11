@@ -25,6 +25,8 @@ dev = [
     "pyrefly==1.5.3",
     "bump-my-version==1.8.7",
     "types-PyYAML==6.0.12.20261206",
+    "hypothesis==6.173.0",
+    "factory-boy==3.3.3",
 ]
 
 [project.scripts]

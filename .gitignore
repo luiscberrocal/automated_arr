@@ -30,3 +30,6 @@ state.json
 .coverage.*
 htmlcov/
 coverage.xml
+
+# Hypothesis example database
+.hypothesis/
