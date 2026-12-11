@@ -122,4 +122,7 @@ At the end of installation, the Verification Dashboard automatically queries the
 python3 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 .venv/bin/pytest -v
+
+# With coverage report
+.venv/bin/pytest --cov
 ```

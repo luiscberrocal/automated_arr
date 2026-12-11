@@ -20,6 +20,7 @@ dependencies = [
 dev = [
     "pytest>=8.0.0",
     "respx>=0.21.1",
+    "pytest-cov>=5.0.0",
 ]
 
 [project.scripts]
@@ -33,3 +34,11 @@ include = ["arr_installer*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["arr_installer"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true

@@ -24,3 +24,9 @@ Thumbs.db
 *.smbcredentials
 .jellyfin_apikey
 state.json
+
+# Coverage
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
