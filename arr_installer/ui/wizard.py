@@ -24,7 +24,6 @@ from arr_installer.docker.vpn import (
     VPN_PROVIDER_ORDER,
     VPN_PROVIDERS,
     fetch_nordvpn_wireguard_key,
-    get_provider_spec,
     parse_wireguard_conf,
 )
 from arr_installer.models import (
@@ -74,12 +73,24 @@ _INDEXER_PRESETS: list[tuple[str, str, str, bool, str]] = [
     ("NZBFinder", "NZBFinder", "usenet", True, "Usenet indexer (API key)"),
     ("DOGnzb", "DOGnzb", "usenet", True, "Usenet indexer (API key)"),
     ("altHUB", "altHUB", "usenet", True, "Usenet indexer (API key)"),
-    ("Generic Newznab", "Custom Newznab", "usenet", True, "Any other Newznab Usenet indexer (URL + API key)"),
+    (
+        "Generic Newznab",
+        "Custom Newznab",
+        "usenet",
+        True,
+        "Any other Newznab Usenet indexer (URL + API key)",
+    ),
     ("YTS", "YTS", "torrent", False, "Public movie torrent indexer (no API key needed)"),
     ("EZTV", "EZTV", "torrent", False, "Public TV torrent indexer (no API key needed)"),
     ("1337x", "1337x", "torrent", False, "Public general torrent indexer (no API key needed)"),
     ("Nyaa.si", "Nyaa.si", "torrent", False, "Public anime torrent indexer (no API key needed)"),
-    ("Generic Torznab", "Custom Torznab", "torrent", True, "Any private/custom Torznab indexer (URL + API key)"),
+    (
+        "Generic Torznab",
+        "Custom Torznab",
+        "torrent",
+        True,
+        "Any private/custom Torznab indexer (URL + API key)",
+    ),
 ]
 
 
@@ -235,8 +246,7 @@ def _prompt_vpn_config(
                 f"Select VPN protocol for {spec.gluetun_provider.title()}:",
                 choices=[
                     Choice(
-                        f"{p.upper()}"
-                        + (" (Recommended)" if idx == 0 else ""),
+                        f"{p.upper()}" + (" (Recommended)" if idx == 0 else ""),
                         value=p,
                     )
                     for idx, p in enumerate(spec.protocols)
@@ -258,8 +268,14 @@ def _prompt_vpn_config(
             questionary.select(
                 "Which ProtonVPN plan are you using?",
                 choices=[
-                    Choice("Paid plan (Proton VPN Plus / Unlimited — supports P2P & Port Forwarding)", value="paid"),
-                    Choice("Free tier (FREE_ONLY=on — no P2P/torrenting or port forwarding)", value="free"),
+                    Choice(
+                        "Paid plan (Proton VPN Plus / Unlimited — supports P2P & Port Forwarding)",
+                        value="paid",
+                    ),
+                    Choice(
+                        "Free tier (FREE_ONLY=on — no P2P/torrenting or port forwarding)",
+                        value="free",
+                    ),
                 ],
                 default="free" if prev.free_only else "paid",
                 style=_STYLE,
@@ -267,7 +283,11 @@ def _prompt_vpn_config(
         )
         free_only = tier == "free"
 
-    if spec.supports_port_forwarding and vpn_type in spec.port_forwarding_protocols and not free_only:
+    if (
+        spec.supports_port_forwarding
+        and vpn_type in spec.port_forwarding_protocols
+        and not free_only
+    ):
         port_forwarding = _ask(
             questionary.confirm(
                 "Enable Gluetun native VPN Port Forwarding (auto-updates qBittorrent listen port)?",
@@ -406,7 +426,9 @@ def _prompt_wireguard_credentials(
             questionary.select(
                 "How would you like to provide your NordVPN WireGuard private key?",
                 choices=[
-                    Choice("Fetch automatically from a NordVPN Access Token (easiest)", value="token"),
+                    Choice(
+                        "Fetch automatically from a NordVPN Access Token (easiest)", value="token"
+                    ),
                     Choice("Paste WIREGUARD_PRIVATE_KEY directly", value="manual"),
                 ],
                 style=_STYLE,
@@ -428,9 +450,7 @@ def _prompt_wireguard_credentials(
                     return
                 except Exception as exc:
                     console.print(f"[red]Failed to fetch key from NordVPN API:[/red] {exc}")
-                    retry = _ask(
-                        questionary.confirm("Try again?", default=True, style=_STYLE)
-                    )
+                    retry = _ask(questionary.confirm("Try again?", default=True, style=_STYLE))
                     if not retry:
                         break
 
@@ -441,7 +461,9 @@ def _prompt_wireguard_credentials(
                 "How would you like to enter WireGuard settings?",
                 choices=[
                     Choice("Paste Private Key / fields manually", value="manual"),
-                    Choice("Import from a downloaded WireGuard .conf file on this server", value="file"),
+                    Choice(
+                        "Import from a downloaded WireGuard .conf file on this server", value="file"
+                    ),
                 ],
                 default="file" if spec.wg_needs_endpoint else "manual",
                 style=_STYLE,
@@ -483,34 +505,45 @@ def _prompt_wireguard_credentials(
             secrets.vpn_wireguard_addresses = _ask(
                 questionary.text(
                     "WireGuard Address CIDR (e.g. 10.64.0.2/32 from your .conf):",
-                    validate=lambda v: True if "/" in v.strip() else "Include CIDR mask (e.g. 10.64.0.2/32)",
+                    validate=lambda v: (
+                        True if "/" in v.strip() else "Include CIDR mask (e.g. 10.64.0.2/32)"
+                    ),
                     style=_STYLE,
                 )
             ).strip()
 
     if spec.wg_needs_endpoint:
-        secrets.vpn_wireguard_public_key = parsed.get("public_key") or _ask(
-            questionary.text(
-                "WireGuard Server Public Key:",
-                validate=lambda v: True if v.strip() else "Public key cannot be empty",
-                style=_STYLE,
-            )
-        ).strip()
-        secrets.vpn_wireguard_endpoint_ip = parsed.get("endpoint_ip") or _ask(
-            questionary.text(
-                "WireGuard Server Endpoint IP (numeric IP, e.g. 198.51.100.1):",
-                validate=lambda v: True if v.strip() else "Endpoint IP cannot be empty",
-                style=_STYLE,
-            )
-        ).strip()
-        secrets.vpn_wireguard_endpoint_port = parsed.get("endpoint_port") or _ask(
-            questionary.text(
-                "WireGuard Server Endpoint Port:",
-                default="51820",
-                validate=lambda v: True if v.strip().isdigit() else "Enter a numeric port",
-                style=_STYLE,
-            )
-        ).strip()
+        secrets.vpn_wireguard_public_key = (
+            parsed.get("public_key")
+            or _ask(
+                questionary.text(
+                    "WireGuard Server Public Key:",
+                    validate=lambda v: True if v.strip() else "Public key cannot be empty",
+                    style=_STYLE,
+                )
+            ).strip()
+        )
+        secrets.vpn_wireguard_endpoint_ip = (
+            parsed.get("endpoint_ip")
+            or _ask(
+                questionary.text(
+                    "WireGuard Server Endpoint IP (numeric IP, e.g. 198.51.100.1):",
+                    validate=lambda v: True if v.strip() else "Endpoint IP cannot be empty",
+                    style=_STYLE,
+                )
+            ).strip()
+        )
+        secrets.vpn_wireguard_endpoint_port = (
+            parsed.get("endpoint_port")
+            or _ask(
+                questionary.text(
+                    "WireGuard Server Endpoint Port:",
+                    default="51820",
+                    validate=lambda v: True if v.strip().isdigit() else "Enter a numeric port",
+                    style=_STYLE,
+                )
+            ).strip()
+        )
 
     if spec.wg_optional_preshared_key:
         if parsed.get("preshared_key"):
@@ -592,9 +625,7 @@ def _prompt_nas_storage(
                         style=_STYLE,
                     )
                 ).strip()
-                secrets.smb_password = _ask(
-                    questionary.password("SMB password:", style=_STYLE)
-                )
+                secrets.smb_password = _ask(questionary.password("SMB password:", style=_STYLE))
                 with console.status(f"Scanning SMB shares on {host} as {smb_username}..."):
                     smb_shares, smb_err = discover_smb_shares(
                         host,
@@ -611,15 +642,9 @@ def _prompt_nas_storage(
                     console.print(f"[yellow]![/yellow] SMB scan failed: {smb_err}")
 
         # Let user choose from discovered shares OR enter manually
-        share_choices: list[Choice] = [
-            Choice(title=s.display_label, value=s) for s in discovered
-        ]
-        share_choices.append(
-            Choice(title="Enter share path manually...", value="MANUAL")
-        )
-        share_choices.append(
-            Choice(title="Re-scan / enter a different NAS IP", value="RESCAN")
-        )
+        share_choices: list[Choice] = [Choice(title=s.display_label, value=s) for s in discovered]
+        share_choices.append(Choice(title="Enter share path manually...", value="MANUAL"))
+        share_choices.append(Choice(title="Re-scan / enter a different NAS IP", value="RESCAN"))
 
         picked = _ask(
             questionary.select(
@@ -673,13 +698,9 @@ def _prompt_nas_storage(
                         style=_STYLE,
                     )
                 ).strip()
-                secrets.smb_password = _ask(
-                    questionary.password("SMB password:", style=_STYLE)
-                )
+                secrets.smb_password = _ask(questionary.password("SMB password:", style=_STYLE))
 
-        default_mp = (
-            existing_nas.mount_point if existing_nas else str(DEFAULT_NAS_MOUNT_POINT)
-        )
+        default_mp = existing_nas.mount_point if existing_nas else str(DEFAULT_NAS_MOUNT_POINT)
         mount_point = _ask(
             questionary.text(
                 "Local mount point on this Ubuntu server:",
@@ -690,13 +711,17 @@ def _prompt_nas_storage(
         ).strip()
 
         default_sub = existing_nas.subfolder if existing_nas else ""
-        subfolder = _ask(
-            questionary.text(
-                "Optional subfolder inside the NAS share (leave empty to use share root):",
-                default=default_sub,
-                style=_STYLE,
+        subfolder = (
+            _ask(
+                questionary.text(
+                    "Optional subfolder inside the NAS share (leave empty to use share root):",
+                    default=default_sub,
+                    style=_STYLE,
+                )
             )
-        ).strip().strip("/")
+            .strip()
+            .strip("/")
+        )
 
         return NasConfig(
             protocol=selected_share.protocol,
@@ -757,9 +782,7 @@ def _prompt_storage(
     nas_cfg = _prompt_nas_storage(prev.nas, secrets, console)
 
     incomplete_mode = prev.sabnzbd_incomplete_mode
-    local_inc_path = prev.sabnzbd_local_incomplete_path or str(
-        DEFAULT_LOCAL_INCOMPLETE_DIR
-    )
+    local_inc_path = prev.sabnzbd_local_incomplete_path or str(DEFAULT_LOCAL_INCOMPLETE_DIR)
     if "sabnzbd" in apps:
         incomplete_mode = _ask(
             questionary.select(
@@ -783,7 +806,9 @@ def _prompt_storage(
                 questionary.text(
                     "Local SSD folder for SABnzbd incomplete downloads:",
                     default=local_inc_path,
-                    validate=lambda v: True if v.strip().startswith("/") else "Use an absolute path",
+                    validate=lambda v: (
+                        True if v.strip().startswith("/") else "Use an absolute path"
+                    ),
                     style=_STYLE,
                 )
             ).strip()
@@ -812,7 +837,10 @@ def _render_summary(
     table.add_row("Host", f"{sys_info.os_pretty_name} ({sys_info.primary_ip})")
     table.add_row("Selected Apps", ", ".join(APP_REGISTRY[a].name for a in state.apps))
     if state.vpn.enabled:
-        routed = ", ".join(APP_REGISTRY[a].name for a in state.vpn.routed_apps if a in state.apps) or "None"
+        routed = (
+            ", ".join(APP_REGISTRY[a].name for a in state.vpn.routed_apps if a in state.apps)
+            or "None"
+        )
         loc = state.vpn.server_countries or state.vpn.server_regions or "Auto"
         pf_note = ", Port Forwarding=ON" if state.vpn.port_forwarding else ""
         free_note = ", Free tier" if state.vpn.free_only else ""
@@ -852,7 +880,9 @@ def _render_summary(
             f"{diff.old_media_root} → {diff.new_media_root} (action: {result.migration_action})",
         )
 
-    table.add_row("User / Permissions", f"{state.username} (PUID={state.puid}, PGID={state.pgid}, UMASK=002)")
+    table.add_row(
+        "User / Permissions", f"{state.username} (PUID={state.puid}, PGID={state.pgid}, UMASK=002)"
+    )
     auth_desc = (
         f"{state.admin_username} / •••••••• (applied to all selected web apps)"
         if result.secrets.admin_password
@@ -861,9 +891,16 @@ def _render_summary(
     table.add_row("Web UI Login", auth_desc)
     table.add_row("Timezone", state.timezone)
     if "recyclarr" in state.apps and ("radarr" in state.apps or "sonarr" in state.apps):
-        table.add_row("TRaSH Preset (Recyclarr)", RECYCLARR_PRESETS.get(state.recyclarr_preset, state.recyclarr_preset))
+        table.add_row(
+            "TRaSH Preset (Recyclarr)",
+            RECYCLARR_PRESETS.get(state.recyclarr_preset, state.recyclarr_preset),
+        )
     if "jellyfin" in state.apps:
-        hw = "Enabled (/dev/dri)" if state.jellyfin_hw_transcoding and sys_info.has_dri else "Disabled"
+        hw = (
+            "Enabled (/dev/dri)"
+            if state.jellyfin_hw_transcoding and sys_info.has_dri
+            else "Disabled"
+        )
         table.add_row("Jellyfin HW Transcoding", hw)
     if result.secrets.usenet_host:
         ssl_tag = "SSL" if result.secrets.usenet_ssl else "plain"
@@ -943,7 +980,9 @@ def _prompt_indexers(apps: list[str], secrets: RuntimeSecrets) -> None:
             base_url = _ask(
                 questionary.text(
                     f"Base URL for {custom_name} (e.g. https://api.example.com):",
-                    validate=lambda v: True if v.strip().startswith("http") else "Enter a valid http(s) URL",
+                    validate=lambda v: (
+                        True if v.strip().startswith("http") else "Enter a valid http(s) URL"
+                    ),
                     style=_STYLE,
                 )
             ).strip()
@@ -1112,8 +1151,7 @@ def run_wizard(
             questionary.select(
                 "Choose a TRaSH Guides quality profile preset for Recyclarr:",
                 choices=[
-                    Choice(title=label, value=key)
-                    for key, label in RECYCLARR_PRESETS.items()
+                    Choice(title=label, value=key) for key, label in RECYCLARR_PRESETS.items()
                 ],
                 default=recyclarr_preset,
                 style=_STYLE,
@@ -1122,13 +1160,16 @@ def run_wizard(
 
     # 5. System preferences
     default_tz = existing.timezone if existing else sys_info.timezone
-    timezone = _ask(
-        questionary.text(
-            "Timezone (e.g. Europe/London, America/New_York, Etc/UTC):",
-            default=default_tz,
-            style=_STYLE,
-        )
-    ).strip() or "Etc/UTC"
+    timezone = (
+        _ask(
+            questionary.text(
+                "Timezone (e.g. Europe/London, America/New_York, Etc/UTC):",
+                default=default_tz,
+                style=_STYLE,
+            )
+        ).strip()
+        or "Etc/UTC"
+    )
 
     hw_transcoding = existing.jellyfin_hw_transcoding if existing else sys_info.has_dri
     if "jellyfin" in apps and sys_info.has_dri:
@@ -1168,9 +1209,7 @@ def run_wizard(
             secrets.usenet_username = _ask(
                 questionary.text("Usenet username:", style=_STYLE)
             ).strip()
-            secrets.usenet_password = _ask(
-                questionary.password("Usenet password:", style=_STYLE)
-            )
+            secrets.usenet_password = _ask(questionary.password("Usenet password:", style=_STYLE))
             conn_str = _ask(
                 questionary.text("Max connections:", default="20", style=_STYLE)
             ).strip()

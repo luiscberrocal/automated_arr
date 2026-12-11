@@ -90,8 +90,7 @@ LIDARR_TRASH_NAMING = {
     "renameTracks": True,
     "replaceIllegalCharacters": True,
     "standardTrackFormat": (
-        "{Album Title} ({Release Year})/{Artist Name} - {Album Title} - "
-        "{track:00} - {Track Title}"
+        "{Album Title} ({Release Year})/{Artist Name} - {Album Title} - {track:00} - {Track Title}"
     ),
     "multiDiscTrackFormat": (
         "{Album Title} ({Release Year})/Disc {medium:00}/{Artist Name} - "

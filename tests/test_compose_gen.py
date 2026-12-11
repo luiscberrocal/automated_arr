@@ -1,7 +1,6 @@
 """Tests for Docker Compose & Recyclarr Jinja2 template rendering."""
 
 import yaml
-
 from arr_installer.docker.compose import (
     render_compose_yaml,
     render_env_file,

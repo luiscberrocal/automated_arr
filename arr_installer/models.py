@@ -195,9 +195,7 @@ class StackState:
             mode=storage_raw.get("mode", "local"),
             local_path=storage_raw.get("local_path", "/srv/media"),
             nas=nas_cfg,
-            sabnzbd_incomplete_mode=storage_raw.get(
-                "sabnzbd_incomplete_mode", "media_root"
-            ),
+            sabnzbd_incomplete_mode=storage_raw.get("sabnzbd_incomplete_mode", "media_root"),
             sabnzbd_local_incomplete_path=storage_raw.get(
                 "sabnzbd_local_incomplete_path", "/opt/arr-stack/incomplete"
             ),
@@ -212,16 +210,10 @@ class StackState:
                 server_regions=str(vpn_raw.get("server_regions", "")),
                 port_forwarding=bool(vpn_raw.get("port_forwarding", False)),
                 free_only=bool(vpn_raw.get("free_only", False)),
-                firewall_vpn_input_ports=str(
-                    vpn_raw.get("firewall_vpn_input_ports", "")
-                ),
+                firewall_vpn_input_ports=str(vpn_raw.get("firewall_vpn_input_ports", "")),
                 routed_apps=list(vpn_raw.get("routed_apps", ["qbittorrent"])),
-                outbound_subnets=str(
-                    vpn_raw.get("outbound_subnets", "192.168.0.0/16")
-                ),
-                custom_openvpn_config_path=str(
-                    vpn_raw.get("custom_openvpn_config_path", "")
-                ),
+                outbound_subnets=str(vpn_raw.get("outbound_subnets", "192.168.0.0/16")),
+                custom_openvpn_config_path=str(vpn_raw.get("custom_openvpn_config_path", "")),
             )
         else:
             vpn_cfg = VpnConfig()
@@ -264,9 +256,7 @@ class StateDiff:
     @property
     def needs_stack_stop_before_storage(self) -> bool:
         return (not self.is_first_install) and (
-            self.storage_changed
-            or self.nas_mount_changed
-            or self.incomplete_mode_changed
+            self.storage_changed or self.nas_mount_changed or self.incomplete_mode_changed
         )
 
     @property

@@ -30,7 +30,9 @@ def _extract_prowlarr_error(resp: httpx.Response) -> str:
     try:
         data = resp.json()
         if isinstance(data, list):
-            msgs = [str(item.get("errorMessage", "")).strip() for item in data if isinstance(item, dict)]
+            msgs = [
+                str(item.get("errorMessage", "")).strip() for item in data if isinstance(item, dict)
+            ]
             msgs = [m for m in msgs if m]
             if msgs:
                 return "; ".join(msgs)
@@ -72,11 +74,7 @@ def _upsert_indexers(
             payload = dict(existing)
         else:
             schema = next(
-                (
-                    s
-                    for s in schemas
-                    if str(s.get("name", "")).lower() == spec.schema_name.lower()
-                ),
+                (s for s in schemas if str(s.get("name", "")).lower() == spec.schema_name.lower()),
                 None,
             )
             if schema is None:
@@ -114,9 +112,7 @@ def _upsert_indexers(
             updated_fields.append(item)
         payload["fields"] = updated_fields
 
-        endpoint = (
-            f"indexer/{existing['id']}" if existing is not None else "indexer"
-        )
+        endpoint = f"indexer/{existing['id']}" if existing is not None else "indexer"
         try:
             if existing is not None:
                 api.put(endpoint, payload)
@@ -321,7 +317,6 @@ def configure_prowlarr(
     if added_indexers:
         details.append(f"indexers: {', '.join(added_indexers)}")
     console.print(
-        "[green]✓[/green] Prowlarr configured"
-        + (f" ({'; '.join(details)})." if details else ".")
+        "[green]✓[/green] Prowlarr configured" + (f" ({'; '.join(details)})." if details else ".")
     )
     return api_key

@@ -7,11 +7,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from rich.console import Console
-
 from arr_installer.configurators import recyclarr as recyclarr_mod
 from arr_installer.configurators.recyclarr import configure_recyclarr
 from arr_installer.models import StackState
+from rich.console import Console
 
 
 class _RunCmdRecorder:
@@ -119,9 +118,7 @@ def test_secrets_include_only_provided_keys(
     assert (tmp_path / "recyclarr" / "secrets.yml").read_text(encoding="utf-8") == expected
 
 
-def test_permission_errors_are_ignored(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_permission_errors_are_ignored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def deny_chown(*_args: Any) -> None:
         raise PermissionError
 
@@ -166,8 +163,15 @@ def test_sync_success_runs_docker_compose_exec(
     assert len(recorder.calls) == 1
     cmd, kwargs = recorder.calls[0]
     assert cmd == [
-        "docker", "compose", "-f", str(compose_file),
-        "exec", "-T", "recyclarr", "recyclarr", "sync",
+        "docker",
+        "compose",
+        "-f",
+        str(compose_file),
+        "exec",
+        "-T",
+        "recyclarr",
+        "recyclarr",
+        "sync",
     ]
     assert kwargs == {"check": False, "capture": True, "timeout": 180}
     output = console.export_text()

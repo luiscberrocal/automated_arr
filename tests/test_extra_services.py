@@ -10,13 +10,12 @@ from urllib.parse import parse_qs
 
 import httpx
 import yaml
-from rich.console import Console
-
 from arr_installer.configurators.bazarr import configure_bazarr
 from arr_installer.configurators.homepage import configure_homepage
 from arr_installer.configurators.prowlarr import configure_prowlarr
 from arr_installer.docker.compose import render_compose_yaml
 from arr_installer.models import IndexerSpec, StackState, VpnConfig
+from rich.console import Console
 
 
 def test_compose_includes_extra_services() -> None:
@@ -102,7 +101,11 @@ def test_prowlarr_links_flaresolverr_proxy(tmp_path: Path) -> None:
         body = json.loads(request.content.decode()) if request.content else None
         if request.method == "POST":
             posted.append((path, body))
-        if path.endswith("/applications") or path.endswith("/indexerproxy") or path.endswith("/tag"):
+        if (
+            path.endswith("/applications")
+            or path.endswith("/indexerproxy")
+            or path.endswith("/tag")
+        ):
             if request.method == "GET":
                 return httpx.Response(200, json=[])
             if path.endswith("/tag"):
@@ -211,7 +214,11 @@ def test_prowlarr_auto_tags_cloudflare_indexers_and_handles_400(tmp_path: Path) 
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         body = json.loads(request.content.decode()) if request.content else None
-        if path.endswith("/applications") or path.endswith("/indexerproxy") or path.endswith("/indexer"):
+        if (
+            path.endswith("/applications")
+            or path.endswith("/indexerproxy")
+            or path.endswith("/indexer")
+        ):
             if request.method == "GET":
                 return httpx.Response(200, json=[])
         if path.endswith("/tag"):
@@ -260,7 +267,9 @@ def test_prowlarr_auto_tags_cloudflare_indexers_and_handles_400(tmp_path: Path) 
             if body["name"] == "BlockedSite":
                 return httpx.Response(
                     400,
-                    json=[{"errorMessage": "Unable to access site, blocked by CloudFlare Protection."}],
+                    json=[
+                        {"errorMessage": "Unable to access site, blocked by CloudFlare Protection."}
+                    ],
                 )
             return httpx.Response(201, json=body)
         return httpx.Response(200, json=body or {"id": 1})
@@ -280,4 +289,3 @@ def test_prowlarr_auto_tags_cloudflare_indexers_and_handles_400(tmp_path: Path) 
 
     eztv = next(b for b in indexer_posts if b["name"] == "EZTV")
     assert eztv["tags"] == [9]
-

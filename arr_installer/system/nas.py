@@ -17,7 +17,6 @@ from arr_installer.constants import (
     FSTAB_BEGIN_MARKER,
     FSTAB_END_MARKER,
     FSTAB_PATH,
-    SMB_CREDENTIALS_DIR,
     SMB_CREDENTIALS_FILE,
 )
 from arr_installer.models import NasConfig, NasShare
@@ -197,7 +196,9 @@ def build_fstab_entry(
 
     # SMB / CIFS
     share = nas.share_path.lstrip("/").replace(" ", r"\040")
-    auth_opt = "guest" if nas.smb_guest or not nas.smb_username else f"credentials={credentials_file}"
+    auth_opt = (
+        "guest" if nas.smb_guest or not nas.smb_username else f"credentials={credentials_file}"
+    )
     opts = (
         f"{auth_opt},uid={puid},gid={pgid},file_mode=0664,dir_mode=0775,"
         "iocharset=utf8,vers=3.0,_netdev,nofail,x-systemd.automount,x-systemd.idle-timeout=0"
@@ -287,8 +288,7 @@ def configure_docker_mount_dependency(
     if mount_point:
         DOCKER_DROPIN_DIR.mkdir(parents=True, exist_ok=True)
         DOCKER_MOUNT_DROPIN.write_text(
-            "[Unit]\n"
-            f"RequiresMountsFor={mount_point}\n",
+            f"[Unit]\nRequiresMountsFor={mount_point}\n",
             encoding="utf-8",
         )
     else:
@@ -315,9 +315,7 @@ def apply_nas_mount(
     if nas is None:
         console.print("Removing managed NAS mount from /etc/fstab (switching to local storage)...")
         if not dry_run and FSTAB_PATH.exists():
-            updated = update_fstab_managed_block(
-                FSTAB_PATH.read_text(encoding="utf-8"), None
-            )
+            updated = update_fstab_managed_block(FSTAB_PATH.read_text(encoding="utf-8"), None)
             FSTAB_PATH.write_text(updated, encoding="utf-8")
             SMB_CREDENTIALS_FILE.unlink(missing_ok=True)
         configure_docker_mount_dependency(None, dry_run=dry_run)
@@ -333,8 +331,7 @@ def apply_nas_mount(
             write_smb_credentials(nas.smb_username, smb_password, dry_run=dry_run)
         elif not SMB_CREDENTIALS_FILE.exists() and not dry_run:
             raise RuntimeError(
-                "SMB password is required to create credentials file at "
-                f"{SMB_CREDENTIALS_FILE}."
+                f"SMB password is required to create credentials file at {SMB_CREDENTIALS_FILE}."
             )
 
     entry = build_fstab_entry(nas, puid=puid, pgid=pgid)

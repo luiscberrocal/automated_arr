@@ -50,18 +50,12 @@ def diff_states(old: StackState | None, new: StackState) -> StateDiff:
     removed = [app for app in old.apps if app not in new_set]
 
     storage_changed = (
-        old.storage.mode != new.storage.mode
-        or old.storage.media_root != new.storage.media_root
+        old.storage.mode != new.storage.mode or old.storage.media_root != new.storage.media_root
     )
-    nas_mount_changed = (
-        old.storage.mode != new.storage.mode
-        or old.storage.nas != new.storage.nas
-    )
+    nas_mount_changed = old.storage.mode != new.storage.mode or old.storage.nas != new.storage.nas
     incomplete_mode_changed = (
-        old.storage.sabnzbd_download_dir_container
-        != new.storage.sabnzbd_download_dir_container
-        or old.storage.sabnzbd_local_incomplete_path
-        != new.storage.sabnzbd_local_incomplete_path
+        old.storage.sabnzbd_download_dir_container != new.storage.sabnzbd_download_dir_container
+        or old.storage.sabnzbd_local_incomplete_path != new.storage.sabnzbd_local_incomplete_path
     )
     recyclarr_preset_changed = old.recyclarr_preset != new.recyclarr_preset
     vpn_changed = old.vpn != new.vpn

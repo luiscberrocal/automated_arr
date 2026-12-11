@@ -8,8 +8,6 @@ from typing import Any
 
 import pytest
 import yaml
-from rich.console import Console
-
 from arr_installer.docker import compose as compose_mod
 from arr_installer.docker.compose import (
     compose_down,
@@ -20,6 +18,7 @@ from arr_installer.docker.compose import (
     write_compose_files,
 )
 from arr_installer.models import StackState, StorageConfig
+from rich.console import Console
 
 
 @pytest.fixture

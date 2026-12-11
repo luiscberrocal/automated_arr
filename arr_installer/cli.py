@@ -228,9 +228,7 @@ def execute_deployment(
     qbit_via_vpn = state.vpn.routes_app("qbittorrent")
     qbit_host = "gluetun" if qbit_via_vpn else "qbittorrent"
     prowlarr_internal_url = (
-        "http://gluetun:9696"
-        if state.vpn.routes_app("prowlarr")
-        else "http://prowlarr:9696"
+        "http://gluetun:9696" if state.vpn.routes_app("prowlarr") else "http://prowlarr:9696"
     )
     static_qbit_port: int | None = None
     if state.vpn.firewall_vpn_input_ports:
@@ -286,7 +284,9 @@ def execute_deployment(
 
     if "flaresolverr" in state.apps:
         wait_for_http("http://127.0.0.1:8191/health", timeout=60.0)
-        console.print("[green]✓[/green] FlareSolverr ready on [cyan]http://flaresolverr:8191[/cyan].")
+        console.print(
+            "[green]✓[/green] FlareSolverr ready on [cyan]http://flaresolverr:8191[/cyan]."
+        )
 
     if "prowlarr" in state.apps:
         arr_keys["prowlarr"] = configure_prowlarr(

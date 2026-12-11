@@ -58,10 +58,7 @@ def ensure_trash_directories(
         _safe_chmod(app_cfg, 0o775)
 
     # 2. Optional local SSD incomplete directory for SABnzbd on NAS setups
-    if (
-        state.storage.mode == "nas"
-        and state.storage.sabnzbd_incomplete_mode == "local_ssd"
-    ):
+    if state.storage.mode == "nas" and state.storage.sabnzbd_incomplete_mode == "local_ssd":
         inc = Path(state.storage.sabnzbd_local_incomplete_path)
         inc.mkdir(parents=True, exist_ok=True)
         _safe_chown(inc, state.puid, state.pgid)

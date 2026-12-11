@@ -222,11 +222,7 @@ def build_gluetun_secret_env(
         if secrets.vpn_openvpn_user:
             user = secrets.vpn_openvpn_user.strip()
             # ProtonVPN OpenVPN requires +pmp suffix for NAT-PMP port forwarding
-            if (
-                vpn.provider == "protonvpn"
-                and vpn.port_forwarding
-                and not user.endswith("+pmp")
-            ):
+            if vpn.provider == "protonvpn" and vpn.port_forwarding and not user.endswith("+pmp"):
                 user = f"{user}+pmp"
             env["OPENVPN_USER"] = user
         if secrets.vpn_openvpn_password:

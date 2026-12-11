@@ -130,7 +130,16 @@ def check_vpn_tunnel(state: StackState) -> VpnVerification:
     for routed_app in state.vpn.routed_apps:
         if routed_app in state.apps:
             probe_cmds.append(
-                ["docker", "exec", routed_app, "curl", "-fsS", "--max-time", "10", "https://ipinfo.io/json"]
+                [
+                    "docker",
+                    "exec",
+                    routed_app,
+                    "curl",
+                    "-fsS",
+                    "--max-time",
+                    "10",
+                    "https://ipinfo.io/json",
+                ]
             )
     probe_cmds.append(
         ["docker", "exec", "gluetun", "wget", "-qO-", "-T", "10", "https://ipinfo.io/json"]

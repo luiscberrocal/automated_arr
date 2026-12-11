@@ -225,7 +225,8 @@ def build_homepage_configs(
         entry = {
             "icon": "qbittorrent.png",
             "href": f"http://{primary_ip}:8081",
-            "description": "Torrents" + (" (via Gluetun VPN)" if state.vpn.routes_app("qbittorrent") else ""),
+            "description": "Torrents"
+            + (" (via Gluetun VPN)" if state.vpn.routes_app("qbittorrent") else ""),
             "server": "my-docker",
             "container": "qbittorrent",
         }
@@ -262,16 +263,8 @@ def build_homepage_configs(
     bookmarks = [
         {
             "Resources": [
-                {
-                    "TRaSH Guides": [
-                        {"abbr": "TG", "href": "https://trash-guides.info/"}
-                    ]
-                },
-                {
-                    "IPLeak Check": [
-                        {"abbr": "IP", "href": "https://ipleak.net/"}
-                    ]
-                },
+                {"TRaSH Guides": [{"abbr": "TG", "href": "https://trash-guides.info/"}]},
+                {"IPLeak Check": [{"abbr": "IP", "href": "https://ipleak.net/"}]},
             ]
         }
     ]

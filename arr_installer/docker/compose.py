@@ -41,8 +41,7 @@ def render_compose_yaml(
         dri_groups.append(state.video_gid)
 
     sabnzbd_local_incomplete = (
-        state.storage.mode == "nas"
-        and state.storage.sabnzbd_incomplete_mode == "local_ssd"
+        state.storage.mode == "nas" and state.storage.sabnzbd_incomplete_mode == "local_ssd"
     )
     vpn = state.vpn
     return template.render(
@@ -103,7 +102,9 @@ def write_compose_files(
     compose_path.parent.mkdir(parents=True, exist_ok=True)
     compose_path.write_text(compose_content, encoding="utf-8")
     env_path.write_text(env_content, encoding="utf-8")
-    console.print(f"[green]✓[/green] Generated [cyan]{compose_path}[/cyan] and [cyan]{env_path}[/cyan].")
+    console.print(
+        f"[green]✓[/green] Generated [cyan]{compose_path}[/cyan] and [cyan]{env_path}[/cyan]."
+    )
 
 
 def compose_down(
