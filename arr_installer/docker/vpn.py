@@ -9,6 +9,7 @@ import httpx
 
 from arr_installer.constants import CONFIG_DIR, GLUETUN_ENV_FILE
 from arr_installer.models import RuntimeSecrets, VpnConfig
+from arr_installer.parsing import is_ascii_digits
 from arr_installer.schemas import VpnProviderSpec
 
 VPN_PROVIDERS: dict[str, VpnProviderSpec] = {
@@ -265,4 +266,4 @@ def read_gluetun_forwarded_port(config_dir: Path = CONFIG_DIR) -> int | None:
     if not pf_file.exists():
         return None
     raw = pf_file.read_text(encoding="utf-8", errors="ignore").strip()
-    return int(raw) if raw.isdigit() and int(raw) > 0 else None
+    return int(raw) if is_ascii_digits(raw) and int(raw) > 0 else None

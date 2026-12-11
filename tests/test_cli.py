@@ -268,12 +268,6 @@ def test_non_numeric_input_port_is_ignored(deps: SimpleNamespace) -> None:
     assert deps.configure_qbittorrent.calls[0][1]["static_listen_port"] is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason="FINDING: firewall_vpn_input_ports uses str.isdigit(), which accepts Unicode "
-    "digits like '²' that int() rejects, crashing deployment.",
-)
 def test_unicode_digit_input_port_is_ignored(deps: SimpleNamespace) -> None:
     vpn = VpnConfigFactory(wireguard=True, firewall_vpn_input_ports="²")
     state = StackStateFactory(apps=["qbittorrent"], vpn=vpn)

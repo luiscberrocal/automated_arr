@@ -35,6 +35,7 @@ from arr_installer.models import (
     StorageConfig,
     VpnConfig,
 )
+from arr_installer.parsing import is_ascii_digits
 from arr_installer.schemas import WizardResult
 from arr_installer.state import diff_states
 from arr_installer.system.nas import (
@@ -291,7 +292,7 @@ def _prompt_vpn_config(
                 default=prev.firewall_vpn_input_ports,
                 validate=lambda v: (
                     True
-                    if not v.strip() or all(p.strip().isdigit() for p in v.split(","))
+                    if not v.strip() or all(is_ascii_digits(p.strip()) for p in v.split(","))
                     else "Enter numeric port(s) separated by commas, or leave empty"
                 ),
                 style=_STYLE,
@@ -533,7 +534,9 @@ def _prompt_wireguard_credentials(
                 questionary.text(
                     "WireGuard Server Endpoint Port:",
                     default="51820",
-                    validate=lambda v: True if v.strip().isdigit() else "Enter a numeric port",
+                    validate=lambda v: (
+                        True if is_ascii_digits(v.strip()) else "Enter a numeric port"
+                    ),
                     style=_STYLE,
                 )
             ).strip()
@@ -1196,7 +1199,7 @@ def run_wizard(
             port_str = _ask(
                 questionary.text("Usenet server port:", default="563", style=_STYLE)
             ).strip()
-            secrets.usenet_port = int(port_str) if port_str.isdigit() else 563
+            secrets.usenet_port = int(port_str) if is_ascii_digits(port_str) else 563
             secrets.usenet_ssl = _ask(
                 questionary.confirm("Use SSL/TLS?", default=True, style=_STYLE)
             )
@@ -1207,7 +1210,7 @@ def run_wizard(
             conn_str = _ask(
                 questionary.text("Max connections:", default="20", style=_STYLE)
             ).strip()
-            secrets.usenet_connections = int(conn_str) if conn_str.isdigit() else 20
+            secrets.usenet_connections = int(conn_str) if is_ascii_digits(conn_str) else 20
 
     # 7. Optional Prowlarr Usenet & Torrent indexers (e.g. NZBgeek, YTS, etc.)
     _prompt_indexers(apps, secrets)

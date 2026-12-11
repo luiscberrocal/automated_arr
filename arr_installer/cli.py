@@ -29,6 +29,7 @@ from arr_installer.docker.vpn import (
     write_gluetun_env_file,
 )
 from arr_installer.models import IndexerSpec, MigrationAction, RuntimeSecrets, StackState
+from arr_installer.parsing import is_ascii_digits
 from arr_installer.state import diff_states, load_state, save_state
 from arr_installer.system.nas import apply_nas_mount
 from arr_installer.system.storage import ensure_trash_directories, migrate_storage_data
@@ -233,7 +234,7 @@ def execute_deployment(
     static_qbit_port: int | None = None
     if state.vpn.firewall_vpn_input_ports:
         first_port = state.vpn.firewall_vpn_input_ports.split(",")[0].strip()
-        if first_port.isdigit():
+        if is_ascii_digits(first_port):
             static_qbit_port = int(first_port)
 
     if "qbittorrent" in state.apps:

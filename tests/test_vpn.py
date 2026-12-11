@@ -346,12 +346,6 @@ def test_forwarded_port_round_trip(port: int, pad: str) -> None:
     assert _forwarded_port(f"{pad}{port}{pad}") == port
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=ValueError,
-    reason="FINDING: str.isdigit() accepts Unicode digits such as '\u00b9' that int() rejects, "
-    "so a corrupt forwarded_port file crashes VPN verification instead of returning None.",
-)
 @example(raw="\u00b9")
 @given(raw=st.text(max_size=8))
 def test_forwarded_port_never_raises(raw: str) -> None:
