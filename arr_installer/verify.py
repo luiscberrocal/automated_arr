@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
@@ -15,38 +14,9 @@ from rich.table import Table
 from arr_installer.docker.registry import APP_REGISTRY
 from arr_installer.docker.vpn import read_gluetun_forwarded_port
 from arr_installer.models import StackState
+from arr_installer.schemas import VerificationReport, VpnVerification
 from arr_installer.system.nas import is_mount_active
 from arr_installer.system.ubuntu import run_cmd
-
-
-@dataclass
-class VpnVerification:
-    """Result of Gluetun VPN tunnel and IP-isolation verification."""
-
-    healthy: bool
-    tunnel_verified: bool
-    vpn_ip: str = ""
-    vpn_location: str = ""
-    vpn_org: str = ""
-    forwarded_port: int | None = None
-    note: str = ""
-
-
-@dataclass
-class VerificationReport:
-    """Results of post-deployment TRaSH Guides verification."""
-
-    mount_ok: bool
-    hardlink_ok: bool
-    atomic_move_ok: bool
-    app_health: dict[str, bool]
-    warnings: list[str]
-    vpn: VpnVerification | None = None
-
-    @property
-    def all_critical_ok(self) -> bool:
-        vpn_ok = self.vpn is None or (self.vpn.healthy and self.vpn.tunnel_verified)
-        return self.mount_ok and self.atomic_move_ok and all(self.app_health.values()) and vpn_ok
 
 
 def check_hardlink_and_atomic_move(media_root: str | Path) -> tuple[bool, bool, str | None]:

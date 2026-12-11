@@ -66,7 +66,9 @@ def deps(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace:
         "configure_prowlarr": "prowlarrkey",
         "configure_bazarr": "bazarrkey",
         "build_gluetun_secret_env": {"WIREGUARD_PRIVATE_KEY": "k"},
-        "run_verification": VerificationReport(True, True, True, {}, []),
+        "run_verification": VerificationReport(
+            mount_ok=True, hardlink_ok=True, atomic_move_ok=True, app_health={}, warnings=[]
+        ),
     }
     names = [
         "ensure_system_packages",
@@ -184,7 +186,9 @@ def test_first_install_runs_all_phases_in_order(deps: SimpleNamespace) -> None:
 
 
 def test_failed_verification_returns_1(deps: SimpleNamespace) -> None:
-    deps.run_verification.returns = VerificationReport(False, True, True, {}, [])
+    deps.run_verification.returns = VerificationReport(
+        mount_ok=False, hardlink_ok=True, atomic_move_ok=True, app_health={}, warnings=[]
+    )
     assert cli.execute_deployment(_result(), None, SYS_INFO, QUIET) == 1
 
 

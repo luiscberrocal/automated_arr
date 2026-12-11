@@ -53,7 +53,9 @@ def test_load_parses_optional_fields(tmp_path: Path) -> None:
             '[images.b]\nimage = "lscr.io/linuxserver/b"\ntag = "1.0-ls1"\nstrategy = "label"\n',
         )
     )
-    assert pins["a"] == ImagePin("a", "ghcr.io/x/a", "1.2.3", "semver", 1)
+    assert pins["a"] == ImagePin(
+        app_id="a", image="ghcr.io/x/a", tag="1.2.3", strategy="semver", major=1
+    )
     assert pins["b"].strategy == "label" and pins["b"].ref == "lscr.io/linuxserver/b:1.0-ls1"
 
 
@@ -155,14 +157,18 @@ def check(pin: ImagePin, client: FakeClient) -> CheckResult:
 
 
 def test_check_label_strategy_reports_stale() -> None:
-    pin = ImagePin("radarr", "lscr.io/linuxserver/radarr", "1.0-ls1", "label")
+    pin = ImagePin(
+        app_id="radarr", image="lscr.io/linuxserver/radarr", tag="1.0-ls1", strategy="label"
+    )
     client = FakeClient(label="1.1-ls2", digests={"1.1-ls2": "sha:x", "latest": "sha:x"})
     result = check(pin, client)
     assert result.latest == "1.1-ls2" and result.stale and not result.error
 
 
 def test_check_label_strategy_digest_mismatch_is_error() -> None:
-    pin = ImagePin("radarr", "lscr.io/linuxserver/radarr", "1.0-ls1", "label")
+    pin = ImagePin(
+        app_id="radarr", image="lscr.io/linuxserver/radarr", tag="1.0-ls1", strategy="label"
+    )
     client = FakeClient(label="1.1-ls2", digests={"1.1-ls2": "sha:x", "latest": "sha:y"})
     result = check(pin, client)
     assert result.error and not result.stale
@@ -170,17 +176,23 @@ def test_check_label_strategy_digest_mismatch_is_error() -> None:
 
 @pytest.mark.parametrize("label", [None, "latest"])
 def test_check_label_strategy_without_usable_label_is_error(label: str | None) -> None:
-    pin = ImagePin("g", "qmcgaw/gluetun", "v1.0.0", "label")
+    pin = ImagePin(app_id="g", image="qmcgaw/gluetun", tag="v1.0.0", strategy="label")
     assert check(pin, FakeClient(label=label)).error
 
 
 def test_check_semver_with_major_notes_newer_major() -> None:
-    pin = ImagePin("recyclarr", "ghcr.io/recyclarr/recyclarr", "8.8.1", "semver", 8)
+    pin = ImagePin(
+        app_id="recyclarr",
+        image="ghcr.io/recyclarr/recyclarr",
+        tag="8.8.1",
+        strategy="semver",
+        major=8,
+    )
     result = check(pin, FakeClient(tags=["8.8.1", "9.0.0"]))
     assert result.latest == "8.8.1" and not result.stale
     assert "9.0.0" in result.note
 
 
 def test_check_semver_without_tags_is_error() -> None:
-    pin = ImagePin("x", "ghcr.io/x/x", "1.0.0")
+    pin = ImagePin(app_id="x", image="ghcr.io/x/x", tag="1.0.0")
     assert check(pin, FakeClient(tags=["latest"])).error

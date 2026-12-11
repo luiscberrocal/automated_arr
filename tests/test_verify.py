@@ -48,12 +48,26 @@ def test_all_critical_ok_matches_definition(
     health: dict[str, bool],
     vpn: VpnVerification | None,
 ) -> None:
-    report = VerificationReport(mount_ok, hardlink_ok, atomic_ok, health, [], vpn)
+    report = VerificationReport(
+        mount_ok=mount_ok,
+        hardlink_ok=hardlink_ok,
+        atomic_move_ok=atomic_ok,
+        app_health=health,
+        warnings=[],
+        vpn=vpn,
+    )
     vpn_ok = vpn is None or (vpn.healthy and vpn.tunnel_verified)
     expected = mount_ok and atomic_ok and all(health.values()) and vpn_ok
     assert report.all_critical_ok is expected
     # Hardlinks are advisory only (SMB cannot hardlink).
-    flipped = VerificationReport(mount_ok, not hardlink_ok, atomic_ok, health, [], vpn)
+    flipped = VerificationReport(
+        mount_ok=mount_ok,
+        hardlink_ok=not hardlink_ok,
+        atomic_move_ok=atomic_ok,
+        app_health=health,
+        warnings=[],
+        vpn=vpn,
+    )
     assert flipped.all_critical_ok is expected
 
 

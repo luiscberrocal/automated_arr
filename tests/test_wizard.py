@@ -211,12 +211,14 @@ def test_fresh_install_with_gpu_usenet_and_indexers(script: Script, tmp_path: Pa
     assert (sec.usenet_host, sec.usenet_port, sec.usenet_ssl) == ("news.example.com", 563, False)
     assert (sec.usenet_username, sec.usenet_connections) == ("bob", 50)
     assert sec.indexers == [
-        IndexerSpec("NZBgeek", "NZBgeek", "usenet", api_key="geek"),
-        IndexerSpec("YTS", "YTS", "torrent"),
         IndexerSpec(
-            "Generic Torznab",
-            "MyTracker",
-            "torrent",
+            schema_name="NZBgeek", display_name="NZBgeek", protocol="usenet", api_key="geek"
+        ),
+        IndexerSpec(schema_name="YTS", display_name="YTS", protocol="torrent"),
+        IndexerSpec(
+            schema_name="Generic Torznab",
+            display_name="MyTracker",
+            protocol="torrent",
             api_key="trk",
             base_url="https://tracker.example",
         ),
@@ -752,7 +754,9 @@ def _summary(result: WizardResult, **sys_kwargs: Any) -> str:
 def test_summary_shows_added_apps_on_rerun() -> None:
     existing = StackStateFactory(apps=["radarr"])
     state = StackStateFactory(apps=["radarr", "lidarr"])
-    out = _summary(WizardResult(state, RuntimeSecrets(), diff_states(existing, state)))
+    out = _summary(
+        WizardResult(state=state, secrets=RuntimeSecrets(), diff=diff_states(existing, state))
+    )
     assert "Apps to Add" in out and "lidarr" in out
 
 
@@ -763,12 +767,16 @@ def test_summary_nas_smb_and_vpn_routing_none() -> None:
         vpn=VpnConfigFactory(wireguard=True, routed_apps=["qbittorrent"]),
     )
     state.storage.nas = NasConfigFactory(smb_guest_share=True)
-    out = _summary(WizardResult(state, RuntimeSecretsFactory(), diff_states(None, state)))
+    out = _summary(
+        WizardResult(state=state, secrets=RuntimeSecretsFactory(), diff=diff_states(None, state))
+    )
     assert "SMB://192.168.1.50/media" in out
     assert "routing: None" in out
 
 
 def test_summary_jellyfin_hw_disabled_without_gpu() -> None:
     state = StackStateFactory(apps=["jellyfin"], jellyfin_hw_transcoding=True)
-    out = _summary(WizardResult(state, RuntimeSecrets(), diff_states(None, state)))
+    out = _summary(
+        WizardResult(state=state, secrets=RuntimeSecrets(), diff=diff_states(None, state))
+    )
     assert "Jellyfin HW Transcoding" in out and "Disabled" in out

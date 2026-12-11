@@ -13,7 +13,6 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
@@ -21,6 +20,7 @@ from rich.console import Console
 from rich.table import Table
 
 from arr_installer.docker.images import IMAGES_FILE, ImagePin, load_image_pins
+from arr_installer.schemas import CheckResult
 
 MANIFEST_ACCEPT = ", ".join(
     [
@@ -180,18 +180,6 @@ class RegistryClient:
 
 
 # --------------------------------------------------------------------------- checking
-
-
-@dataclass
-class CheckResult:
-    pin: ImagePin
-    latest: str | None = None
-    note: str = ""
-    error: str = ""
-
-    @property
-    def stale(self) -> bool:
-        return not self.error and self.latest is not None and self.latest != self.pin.tag
 
 
 def check_pin(pin: ImagePin, client: RegistryClient) -> CheckResult:

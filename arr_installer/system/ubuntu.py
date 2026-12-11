@@ -9,28 +9,11 @@ import pwd
 import shutil
 import socket
 import subprocess
-from dataclasses import dataclass
 from pathlib import Path
 
 from rich.console import Console
 
-
-@dataclass
-class SystemInfo:
-    """Detected host system capabilities and defaults."""
-
-    os_pretty_name: str
-    codename: str
-    default_user: str
-    default_uid: int
-    default_gid: int
-    timezone: str
-    has_dri: bool
-    render_gid: int | None
-    video_gid: int | None
-    primary_ip: str
-    hostname: str
-    docker_gid: int | None = None
+from arr_installer.schemas import SystemInfo
 
 
 def run_cmd(

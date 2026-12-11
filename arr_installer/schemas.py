@@ -1,17 +1,17 @@
 """Pydantic schemas for every structured record in the installer.
 
-This module mirrors, field for field, the dataclasses currently spread across
-``models.py``, ``docker/images.py``, ``docker/registry.py``, ``docker/vpn.py``,
-``docker/image_check.py``, ``system/ubuntu.py``, ``verify.py`` and
-``ui/wizard.py`` so they can all live in one place. The original dataclasses
-are left untouched; callers can be moved over one at a time.
+These models replace the dataclasses that used to live in ``models.py``,
+``docker/images.py``, ``docker/registry.py``, ``docker/vpn.py``,
+``docker/image_check.py``, ``system/ubuntu.py``, ``verify.py`` and ``ui/wizard.py``.
+Those modules now import their records from here (``models.py`` re-exports its
+names), so existing import paths keep working.
 
-Differences from the dataclasses (all deliberate):
+Behaviour that differs from the old dataclasses:
 
-* ``Literal`` fields are validated on construction and on load.
-* ``StackState.from_dict`` ignores unknown keys instead of raising ``TypeError``.
+* Fields are validated on construction and on load (including ``Literal`` values).
+* Models must be built with keyword arguments; positional arguments are rejected.
+* Unknown keyword arguments and unknown state.json keys are ignored instead of raising.
 * Secret fields of ``RuntimeSecrets`` and ``IndexerSpec`` are hidden from ``repr``.
-* ``ImagePin`` validation raises ``pydantic.ValidationError`` (a ``ValueError``).
 """
 
 from __future__ import annotations
@@ -39,15 +39,19 @@ IndexerProtocol = Literal["usenet", "torrent"]
 
 
 class Schema(BaseModel):
-    """Base for all installer schemas: ignore unknown keys, allow attribute updates."""
+    """Base for all installer schemas: ignore unknown keys, allow attribute updates.
 
-    model_config = ConfigDict(extra="ignore")
+    Numbers given for string fields are converted (e.g. a JSON port ``6881`` for
+    ``firewall_vpn_input_ports``), as the old ``str()``-wrapping loader did.
+    """
+
+    model_config = ConfigDict(extra="ignore", coerce_numbers_to_str=True)
 
 
 class FrozenSchema(Schema):
     """Immutable, hashable schema (replaces ``@dataclass(frozen=True)``)."""
 
-    model_config = ConfigDict(extra="ignore", frozen=True)
+    model_config = ConfigDict(extra="ignore", coerce_numbers_to_str=True, frozen=True)
 
 
 def _secret(description: str) -> Any:

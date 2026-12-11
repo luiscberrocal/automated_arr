@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import tomllib
-from dataclasses import dataclass
 from pathlib import Path
+
+from pydantic import ValidationError
+
+from arr_installer.schemas import ImagePin
 
 IMAGES_FILE = Path(__file__).with_name("images.toml")
 STRATEGIES = ("label", "semver")
@@ -12,22 +15,6 @@ STRATEGIES = ("label", "semver")
 
 class ImagePinError(ValueError):
     """Raised when images.toml is missing an entry or contains an invalid one."""
-
-
-@dataclass(frozen=True)
-class ImagePin:
-    """One pinned image: repository, explicit tag and how to check for updates."""
-
-    app_id: str
-    image: str
-    tag: str
-    strategy: str = "semver"
-    major: int | None = None
-
-    @property
-    def ref(self) -> str:
-        """Full image reference as written into docker-compose.yml."""
-        return f"{self.image}:{self.tag}"
 
 
 def _parse_pin(app_id: str, raw: dict) -> ImagePin:
@@ -45,7 +32,10 @@ def _parse_pin(app_id: str, raw: dict) -> ImagePin:
         raise ImagePinError(f"{app_id}: 'strategy' must be one of {STRATEGIES}")
     if major is not None and (not isinstance(major, int) or strategy != "semver"):
         raise ImagePinError(f"{app_id}: 'major' must be an integer and needs strategy 'semver'")
-    return ImagePin(app_id=app_id, image=image, tag=tag, strategy=strategy, major=major)
+    try:
+        return ImagePin(app_id=app_id, image=image, tag=tag, strategy=strategy, major=major)
+    except ValidationError as exc:
+        raise ImagePinError(f"{app_id}: {exc.errors()[0]['msg']}") from exc
 
 
 def load_image_pins(path: Path = IMAGES_FILE) -> dict[str, ImagePin]:

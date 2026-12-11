@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 
 import questionary
@@ -33,10 +32,10 @@ from arr_installer.models import (
     NasShare,
     RuntimeSecrets,
     StackState,
-    StateDiff,
     StorageConfig,
     VpnConfig,
 )
+from arr_installer.schemas import WizardResult
 from arr_installer.state import diff_states
 from arr_installer.system.nas import (
     check_nas_reachable,
@@ -92,17 +91,6 @@ _INDEXER_PRESETS: list[tuple[str, str, str, bool, str]] = [
         "Any private/custom Torznab indexer (URL + API key)",
     ),
 ]
-
-
-@dataclass
-class WizardResult:
-    """Output collected from the interactive wizard."""
-
-    state: StackState
-    secrets: RuntimeSecrets
-    diff: StateDiff
-    migration_action: MigrationAction = "skip"
-    purge_removed_configs: bool = False
 
 
 def _ask(question: questionary.Question):

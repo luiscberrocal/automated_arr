@@ -3,34 +3,13 @@
 from __future__ import annotations
 
 import shutil
-from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
 
 from arr_installer.constants import CONFIG_DIR, GLUETUN_ENV_FILE
 from arr_installer.models import RuntimeSecrets, VpnConfig
-
-
-@dataclass(frozen=True)
-class VpnProviderSpec:
-    """Declarative metadata for a Gluetun-supported VPN provider."""
-
-    id: str  # Exact Gluetun VPN_SERVICE_PROVIDER value (or "custom_wg"/"custom_ovpn")
-    gluetun_provider: str  # Value written to VPN_SERVICE_PROVIDER
-    display_name: str
-    protocols: tuple[str, ...]  # Allowed VPN_TYPE values, preferred first
-    wg_needs_addresses: bool = False
-    wg_needs_endpoint: bool = False
-    wg_optional_preshared_key: bool = False
-    supports_port_forwarding: bool = False
-    port_forwarding_protocols: tuple[str, ...] = ()
-    supports_free_only: bool = False
-    supports_static_input_port: bool = False
-    uses_regions: bool = False
-    supports_nord_token_exchange: bool = False
-    credential_hint: str = ""
-
+from arr_installer.schemas import VpnProviderSpec
 
 VPN_PROVIDERS: dict[str, VpnProviderSpec] = {
     "protonvpn": VpnProviderSpec(

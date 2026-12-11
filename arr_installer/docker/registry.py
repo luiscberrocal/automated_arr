@@ -2,26 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 from arr_installer.docker.images import image_ref, load_image_pins
+from arr_installer.schemas import AppDefinition
 
 _PINS = load_image_pins()
-
-
-@dataclass(frozen=True)
-class AppDefinition:
-    """Declarative metadata for a containerised app in the *arr stack."""
-
-    id: str
-    name: str
-    description: str
-    image: str
-    port: int | None
-    default_selected: bool = True
-    category: str = "media"
-    health_path: str = "/ping"
-    internal_url: str = ""
 
 
 APP_REGISTRY: dict[str, AppDefinition] = {

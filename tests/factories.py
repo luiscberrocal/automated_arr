@@ -1,4 +1,4 @@
-"""factory_boy factories for the installer's dataclass models."""
+"""factory_boy factories for the installer's Pydantic schemas."""
 
 from __future__ import annotations
 
