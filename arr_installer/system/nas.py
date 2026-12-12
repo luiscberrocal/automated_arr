@@ -12,14 +12,15 @@ from pathlib import Path
 from rich.console import Console
 
 from arr_installer.constants import (
-    DOCKER_DROPIN_DIR,
     DOCKER_MOUNT_DROPIN,
     FSTAB_BEGIN_MARKER,
     FSTAB_END_MARKER,
     FSTAB_PATH,
     SMB_CREDENTIALS_FILE,
+    SNAP_DOCKER_MOUNT_DROPIN,
 )
 from arr_installer.models import NasConfig, NasShare
+from arr_installer.system import snap_docker
 from arr_installer.system.ubuntu import run_cmd
 
 _SMB_ROW_RE = re.compile(r"^\s*(.+?)\s+(Disk|IPC|Printer)\s*(.*)$")
@@ -293,14 +294,20 @@ def configure_docker_mount_dependency(
     """Ensure Docker waits for NAS mount before starting containers (or clear drop-in)."""
     if dry_run:
         return
+    # The drop-in must target the unit that actually runs dockerd: snap Docker has its own.
+    if snap_docker.snap_docker_path():
+        dropin, other = SNAP_DOCKER_MOUNT_DROPIN, DOCKER_MOUNT_DROPIN
+    else:
+        dropin, other = DOCKER_MOUNT_DROPIN, SNAP_DOCKER_MOUNT_DROPIN
+    other.unlink(missing_ok=True)
     if mount_point:
-        DOCKER_DROPIN_DIR.mkdir(parents=True, exist_ok=True)
-        DOCKER_MOUNT_DROPIN.write_text(
+        dropin.parent.mkdir(parents=True, exist_ok=True)
+        dropin.write_text(
             f"[Unit]\nRequiresMountsFor={mount_point}\n",
             encoding="utf-8",
         )
     else:
-        DOCKER_MOUNT_DROPIN.unlink(missing_ok=True)
+        dropin.unlink(missing_ok=True)
 
     run_cmd(["systemctl", "daemon-reload"], check=False, capture=True)
 

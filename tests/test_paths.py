@@ -24,16 +24,38 @@ from arr_installer.paths import (
         ("/data/arr-stack", Path("/data/arr-stack")),
         ("  /data/arr-stack/  ", Path("/data/arr-stack")),
         ("/data/./x/../arr-stack", Path("/data/arr-stack")),
+        ("//data/arr-stack", Path("/data/arr-stack")),
     ],
 )
 def test_validate_stack_dir_normalizes(raw: str, expected: Path) -> None:
     assert validate_stack_dir(raw) == expected
 
 
-@pytest.mark.parametrize("raw", ["", "   ", "relative/dir", "/", "/data/a\nb", "/a\0b"])
+@pytest.mark.parametrize(
+    "raw", ["", "   ", "relative/dir", "/", "/data/a\nb", "/a\0b", "~/arr", "~root/arr"]
+)
 def test_validate_stack_dir_rejects(raw: str) -> None:
     with pytest.raises(ValueError):
         validate_stack_dir(raw)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("arr-stack", Path("/home/me/arr-stack")),
+        ("./arr-stack/", Path("/home/me/arr-stack")),
+        ("../shared/arr", Path("/home/shared/arr")),
+        ("/abs/ignores/base", Path("/abs/ignores/base")),
+    ],
+)
+def test_validate_stack_dir_joins_relative_to_base(raw: str, expected: Path) -> None:
+    assert validate_stack_dir(raw, base=Path("/home/me")) == expected
+
+
+@pytest.mark.parametrize("raw", ["..", "../..", "~/arr"])
+def test_validate_stack_dir_rejects_with_base(raw: str) -> None:
+    with pytest.raises(ValueError):
+        validate_stack_dir(raw, base=Path("/home"))
 
 
 def test_resolve_prefers_env_over_pointer(tmp_path: Path) -> None:
@@ -54,9 +76,17 @@ def test_resolve_defaults_without_env_or_pointer(tmp_path: Path) -> None:
     assert resolve_stack_dir({}, pointer_file=tmp_path / "missing") == DEFAULT_STACK_DIR
 
 
+def test_resolve_takes_relative_env_from_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    env = {STACK_DIR_ENV_VAR: "arr-stack"}
+    assert resolve_stack_dir(env, pointer_file=tmp_path / "missing") == tmp_path / "arr-stack"
+
+
 def test_resolve_rejects_invalid_env(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
-        resolve_stack_dir({STACK_DIR_ENV_VAR: "relative"}, pointer_file=tmp_path / "missing")
+        resolve_stack_dir({STACK_DIR_ENV_VAR: "~/arr"}, pointer_file=tmp_path / "missing")
 
 
 def test_invalid_pointer_is_ignored(tmp_path: Path) -> None:
@@ -116,6 +146,16 @@ def test_entry_leaves_env_alone_without_flag(fake_cli: _FakeCli) -> None:
 def test_entry_rejects_invalid_stack_dir(
     fake_cli: _FakeCli, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert entry.main(["--stack-dir", "relative"]) == 2
+    assert entry.main(["--stack-dir", "~/arr"]) == 2
     assert fake_cli.calls == []
-    assert "absolute path" in capsys.readouterr().err
+    assert "starts with '~'" in capsys.readouterr().err
+
+
+def test_entry_exports_relative_stack_dir_as_absolute(
+    fake_cli: _FakeCli, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    monkeypatch.chdir(tmp_path)
+    assert entry.main(["--stack-dir", "arr-stack"]) == 0
+    assert os.environ[STACK_DIR_ENV_VAR] == str(tmp_path / "arr-stack")

@@ -6,6 +6,7 @@ import subprocess
 from typing import Any
 
 import pytest
+from arr_installer.system import snap_docker
 from hypothesis import settings
 
 from tests.fakes import FakeRunner
@@ -25,6 +26,15 @@ def _forbid_real_subprocess(monkeypatch: pytest.MonkeyPatch) -> None:
         raise AssertionError(f"Unexpected real subprocess call in tests: {cmd!r}")
 
     monkeypatch.setattr(subprocess, "run", _guard)
+
+
+@pytest.fixture(autouse=True)
+def _apt_docker(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Behave as on a host with apt Docker, whatever the machine running the tests has.
+
+    Tests of snap Docker behaviour patch ``snap_docker.snap_docker_path`` themselves.
+    """
+    monkeypatch.setattr(snap_docker, "snap_docker_path", lambda: None)
 
 
 @pytest.fixture

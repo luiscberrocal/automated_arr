@@ -33,3 +33,4 @@ coverage.xml
 
 # Hypothesis example database
 .hypothesis/
+/arr-stack-01

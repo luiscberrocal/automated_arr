@@ -9,13 +9,15 @@ from typing import Any
 
 import pytest
 from arr_installer import cli
-from arr_installer.models import StackState
+from arr_installer.models import StackState, StorageConfig
 from arr_installer.state import diff_states
+from arr_installer.system import snap_docker
 from arr_installer.ui.wizard import WizardResult
 from arr_installer.verify import VerificationReport
 from rich.console import Console
 
 from tests.factories import (
+    NasConfigFactory,
     RuntimeSecretsFactory,
     StackStateFactory,
     StateDiffFactory,
@@ -106,6 +108,8 @@ def deps(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace:
     rec.gluetun_env = tmp_path / ".gluetun.env"
     rec.config_dir = tmp_path / "config"
     monkeypatch.setattr(cli, "GLUETUN_ENV_FILE", rec.gluetun_env)
+    rec.legacy_gluetun_env = tmp_path / "etc" / ".gluetun.env"
+    monkeypatch.setattr(cli, "LEGACY_GLUETUN_ENV_FILE", rec.legacy_gluetun_env)
     monkeypatch.setattr(cli, "CONFIG_DIR", rec.config_dir)
     return rec
 
@@ -307,8 +311,38 @@ def test_vpn_reuses_existing_credentials_file(deps: SimpleNamespace) -> None:
 
 def test_disabling_vpn_removes_credentials_file(deps: SimpleNamespace) -> None:
     deps.gluetun_env.write_text("WIREGUARD_PRIVATE_KEY=old\n")
+    deps.legacy_gluetun_env.parent.mkdir()
+    deps.legacy_gluetun_env.write_text("WIREGUARD_PRIVATE_KEY=older\n")
     cli.execute_deployment(_result(), None, SYS_INFO, QUIET)
     assert not deps.gluetun_env.exists()
+    assert not deps.legacy_gluetun_env.exists()
+
+
+def test_snap_docker_unusable_media_folder_stops_before_changes(
+    deps: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(snap_docker, "snap_docker_path", lambda: "/snap/bin/docker")
+    monkeypatch.setattr(cli, "STACK_DIR", Path("/home/alice/arr-stack"))
+    state = StackStateFactory(storage=StorageConfig(mode="local", local_path="/srv/media"))
+    with pytest.raises(RuntimeError, match="Media folder: /srv/media"):
+        cli.execute_deployment(_result(state=state), None, SYS_INFO, QUIET)
+    assert deps.log == []
+
+
+def test_host_paths_include_local_incomplete_only_for_nas_local_ssd() -> None:
+    local = StackStateFactory(storage=StorageConfig(mode="local", local_path="/home/a/media"))
+    assert set(cli._host_paths(local)) == {"Stack directory", "Media folder"}
+    nas = StackStateFactory(
+        storage=StorageConfig(
+            mode="nas",
+            nas=NasConfigFactory(mount_point="/mnt/media"),
+            sabnzbd_incomplete_mode="local_ssd",
+            sabnzbd_local_incomplete_path="/home/a/incomplete",
+        )
+    )
+    paths = cli._host_paths(nas)
+    assert paths["Media folder"] == "/mnt/media"
+    assert paths["SABnzbd incomplete folder"] == "/home/a/incomplete"
 
 
 def test_dry_run_keeps_credentials_file(deps: SimpleNamespace) -> None:
@@ -438,6 +472,8 @@ def main_deps(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     rec = SimpleNamespace(log=log)
     for name, ret in [
         ("detect_system_info", SYS_INFO),
+        ("ensure_snap_docker_can_see", None),
+        ("migrate_legacy_gluetun_env_file", False),
         ("load_state", None),
         ("ensure_system_packages", None),
         ("run_wizard", "wizard-result"),
@@ -459,6 +495,8 @@ def test_main_interactive(main_deps: SimpleNamespace) -> None:
     assert cli.main(["--dry-run"]) == 0
     assert main_deps.log == [
         "detect_system_info",
+        "ensure_snap_docker_can_see",
+        "migrate_legacy_gluetun_env_file",
         "load_state",
         "ensure_system_packages",
         "run_wizard",
@@ -492,9 +530,17 @@ def test_main_rejects_stack_dir_not_applied_at_import(main_deps: SimpleNamespace
     assert main_deps.log == []
 
 
-def test_main_rejects_relative_stack_dir(main_deps: SimpleNamespace) -> None:
+def test_main_accepts_relative_stack_dir_from_cwd(
+    main_deps: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir("/")
+    assert cli.main(["--stack-dir", "data/arr-stack", "--dry-run"]) == 0
+    assert "execute_deployment" in main_deps.log
+
+
+def test_main_rejects_tilde_stack_dir(main_deps: SimpleNamespace) -> None:
     with pytest.raises(SystemExit) as excinfo:
-        cli.main(["--stack-dir", "relative/dir"])
+        cli.main(["--stack-dir", "~/arr-stack"])
     assert excinfo.value.code == 2
 
 
@@ -507,3 +553,10 @@ def test_main_warns_when_previous_install_lives_elsewhere(
     monkeypatch.setattr(cli, "Console", lambda: console)
     assert cli.main([]) == 0
     assert f"existing stack is installed in {tmp_path}" in console.export_text()
+
+
+def test_main_stops_on_snap_docker_before_wizard(main_deps: SimpleNamespace) -> None:
+    main_deps.ensure_snap_docker_can_see.returns = RuntimeError("snap docker")
+    assert cli.main([]) == 1
+    assert "run_wizard" not in main_deps.log
+    assert "execute_deployment" not in main_deps.log

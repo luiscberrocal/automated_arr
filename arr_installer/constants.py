@@ -17,7 +17,11 @@ DEFAULT_NAS_MOUNT_POINT = Path("/mnt/media")
 SMB_CREDENTIALS_DIR = Path("/etc/arr-stack")
 SMB_CREDENTIALS_FILE = SMB_CREDENTIALS_DIR / ".smbcredentials"
 JELLYFIN_API_KEY_FILE = SMB_CREDENTIALS_DIR / ".jellyfin_apikey"
-GLUETUN_ENV_FILE = SMB_CREDENTIALS_DIR / ".gluetun.env"
+# Gluetun secrets live in the stack directory, not /etc: snap Docker cannot read /etc.
+SECRETS_DIR = STACK_DIR / "secrets"
+GLUETUN_ENV_FILE = SECRETS_DIR / ".gluetun.env"
+# Where installers before the snap Docker fix kept it; moved on the next run.
+LEGACY_GLUETUN_ENV_FILE = SMB_CREDENTIALS_DIR / ".gluetun.env"
 
 FSTAB_PATH = Path("/etc/fstab")
 FSTAB_BEGIN_MARKER = "# BEGIN ARR-STACK MANAGED MOUNT"
@@ -25,6 +29,8 @@ FSTAB_END_MARKER = "# END ARR-STACK MANAGED MOUNT"
 
 DOCKER_DROPIN_DIR = Path("/etc/systemd/system/docker.service.d")
 DOCKER_MOUNT_DROPIN = DOCKER_DROPIN_DIR / "arr-mounts.conf"
+SNAP_DOCKER_DROPIN_DIR = Path("/etc/systemd/system/snap.docker.dockerd.service.d")
+SNAP_DOCKER_MOUNT_DROPIN = SNAP_DOCKER_DROPIN_DIR / "arr-mounts.conf"
 
 DOCKER_NETWORK = "arr_net"
 

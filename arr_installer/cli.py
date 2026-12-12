@@ -21,11 +21,17 @@ from arr_installer.configurators.radarr import configure_radarr
 from arr_installer.configurators.recyclarr import configure_recyclarr
 from arr_installer.configurators.sabnzbd import configure_sabnzbd
 from arr_installer.configurators.sonarr import configure_sonarr
-from arr_installer.constants import CONFIG_DIR, GLUETUN_ENV_FILE, STACK_DIR
+from arr_installer.constants import (
+    CONFIG_DIR,
+    GLUETUN_ENV_FILE,
+    LEGACY_GLUETUN_ENV_FILE,
+    STACK_DIR,
+)
 from arr_installer.docker.compose import compose_down, compose_up, write_compose_files
 from arr_installer.docker.vpn import (
     build_gluetun_secret_env,
     install_custom_openvpn_config,
+    migrate_legacy_gluetun_env_file,
     write_gluetun_env_file,
 )
 from arr_installer.models import IndexerSpec, MigrationAction, RuntimeSecrets, StackState
@@ -38,6 +44,7 @@ from arr_installer.paths import (
 )
 from arr_installer.state import diff_states, load_state, save_state
 from arr_installer.system.nas import apply_nas_mount
+from arr_installer.system.snap_docker import ensure_snap_docker_can_see
 from arr_installer.system.storage import ensure_trash_directories, migrate_storage_data
 from arr_installer.system.ubuntu import (
     detect_system_info,
@@ -124,6 +131,17 @@ def _load_non_interactive(
     )
 
 
+def _host_paths(state: StackState) -> dict[str, str | Path]:
+    """Host folders the containers bind-mount or read, labelled for error messages."""
+    paths: dict[str, str | Path] = {
+        "Stack directory": STACK_DIR,
+        "Media folder": state.storage.media_root,
+    }
+    if state.storage.mode == "nas" and state.storage.sabnzbd_incomplete_mode == "local_ssd":
+        paths["SABnzbd incomplete folder"] = state.storage.sabnzbd_local_incomplete_path
+    return paths
+
+
 def execute_deployment(
     result: WizardResult,
     existing: StackState | None,
@@ -137,6 +155,8 @@ def execute_deployment(
     diff = result.diff
 
     console.rule("[bold cyan]Phase 1: System Prerequisites & Docker[/bold cyan]")
+    # Before any change: snap Docker silently sees empty folders outside /home, /media, /mnt.
+    ensure_snap_docker_can_see(_host_paths(state))
     ensure_system_packages(console, dry_run=dry_run)
     ensure_docker_installed(
         console,
@@ -195,8 +215,9 @@ def execute_deployment(
                     f"Gluetun VPN credentials file {GLUETUN_ENV_FILE} does not exist. "
                     "Re-run and enter your VPN credentials."
                 )
-    elif not dry_run and GLUETUN_ENV_FILE.exists():
+    elif not dry_run:
         GLUETUN_ENV_FILE.unlink(missing_ok=True)
+        LEGACY_GLUETUN_ENV_FILE.unlink(missing_ok=True)
 
     write_compose_files(state, console, dry_run=dry_run)
     compose_up(console, pull=True, dry_run=dry_run)
@@ -359,7 +380,10 @@ def execute_deployment(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="arr-installer",
-        description="Guided TRaSH-Guides *arr stack installer & configurator for Ubuntu Server",
+        description=(
+            "Guided TRaSH-Guides *arr stack installer & configurator for Ubuntu Server "
+            "and derivatives such as Pop!_OS"
+        ),
     )
     parser.add_argument(
         "--dry-run",
@@ -376,8 +400,9 @@ def main(argv: list[str] | None = None) -> int:
         "--stack-dir",
         default=None,
         help=(
-            f"Install directory for the stack (default: ${STACK_DIR_ENV_VAR}, "
-            "else the directory of the last install, else /opt/arr-stack)"
+            "Install directory for the stack, absolute or relative to the current directory "
+            f"(default: ${STACK_DIR_ENV_VAR}, else the directory of the last install, "
+            "else /opt/arr-stack)"
         ),
     )
     args = parser.parse_args(argv)
@@ -385,7 +410,7 @@ def main(argv: list[str] | None = None) -> int:
     console = Console()
     if args.stack_dir is not None:
         try:
-            requested = validate_stack_dir(args.stack_dir)
+            requested = validate_stack_dir(args.stack_dir, base=Path.cwd())
         except ValueError as exc:
             parser.error(f"--stack-dir: {exc}")
         if requested != STACK_DIR:
@@ -408,6 +433,16 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         sys_info = detect_system_info()
+        # Fail before the wizard, not after it and a long image pull.
+        ensure_snap_docker_can_see(
+            {"Stack directory": STACK_DIR},
+            hint="Re-run with --stack-dir <folder>.",
+        )
+        if migrate_legacy_gluetun_env_file(dry_run=args.dry_run):
+            console.print(
+                f"Moved saved Gluetun VPN credentials from {LEGACY_GLUETUN_ENV_FILE} "
+                f"to [cyan]{GLUETUN_ENV_FILE}[/cyan]."
+            )
         existing = load_state()
 
         if args.config:

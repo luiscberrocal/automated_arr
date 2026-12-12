@@ -13,6 +13,7 @@ from arr_installer.docker.vpn import (
     fetch_nordvpn_wireguard_key,
     get_provider_spec,
     install_custom_openvpn_config,
+    migrate_legacy_gluetun_env_file,
     parse_wireguard_conf,
     read_gluetun_forwarded_port,
     write_gluetun_env_file,
@@ -295,6 +296,37 @@ def test_write_gluetun_env_tolerates_chmod_permission_error(
     path = tmp_path / "x.env"
     write_gluetun_env_file({"A": "1"}, path=path)
     assert path.read_text() == "A=1\n"
+
+
+def test_migrate_legacy_gluetun_env_file(tmp_path: Path) -> None:
+    legacy = tmp_path / "etc" / ".gluetun.env"
+    legacy.parent.mkdir()
+    legacy.write_text("WIREGUARD_PRIVATE_KEY=abc=\n\nWIREGUARD_ADDRESSES=10.2.0.2/32\n")
+    path = tmp_path / "stack" / "secrets" / ".gluetun.env"
+    assert migrate_legacy_gluetun_env_file(legacy=legacy, path=path) is True
+    # Values keep everything after the first "=" (WireGuard keys end in "=").
+    assert path.read_text() == "WIREGUARD_PRIVATE_KEY=abc=\nWIREGUARD_ADDRESSES=10.2.0.2/32\n"
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert path.parent.stat().st_mode & 0o777 == 0o700
+    assert not legacy.exists()
+
+
+def test_migrate_legacy_keeps_existing_new_file(tmp_path: Path) -> None:
+    legacy = tmp_path / "old.env"
+    legacy.write_text("A=old\n")
+    path = tmp_path / "new.env"
+    path.write_text("A=new\n")
+    assert migrate_legacy_gluetun_env_file(legacy=legacy, path=path) is False
+    assert path.read_text() == "A=new\n" and legacy.exists()
+
+
+def test_migrate_legacy_noop_cases(tmp_path: Path) -> None:
+    legacy = tmp_path / "old.env"
+    path = tmp_path / "new.env"
+    assert migrate_legacy_gluetun_env_file(legacy=legacy, path=path) is False
+    legacy.write_text("A=1\n")
+    assert migrate_legacy_gluetun_env_file(legacy=legacy, path=path, dry_run=True) is False
+    assert legacy.exists() and not path.exists()
 
 
 def test_install_custom_openvpn_config(tmp_path: Path) -> None:

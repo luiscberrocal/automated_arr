@@ -9,6 +9,7 @@ import pytest
 from arr_installer.constants import FSTAB_BEGIN_MARKER, FSTAB_END_MARKER
 from arr_installer.models import NasConfig
 from arr_installer.system import nas as nas_mod
+from arr_installer.system import snap_docker
 from arr_installer.system.nas import (
     apply_nas_mount,
     build_fstab_entry,
@@ -417,13 +418,13 @@ def test_unmount_falls_back_to_lazy(runner: FakeRunner, tmp_path: Path) -> None:
 def system_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Path]:
     paths = {
         "fstab": tmp_path / "fstab",
-        "dropin_dir": tmp_path / "docker.service.d",
+        "dropin": tmp_path / "docker.service.d" / "arr-mounts.conf",
+        "snap_dropin": tmp_path / "snap.docker.dockerd.service.d" / "arr-mounts.conf",
         "creds": tmp_path / "etc" / ".smbcredentials",
     }
-    paths["dropin"] = paths["dropin_dir"] / "arr-mounts.conf"
     monkeypatch.setattr(nas_mod, "FSTAB_PATH", paths["fstab"])
-    monkeypatch.setattr(nas_mod, "DOCKER_DROPIN_DIR", paths["dropin_dir"])
     monkeypatch.setattr(nas_mod, "DOCKER_MOUNT_DROPIN", paths["dropin"])
+    monkeypatch.setattr(nas_mod, "SNAP_DOCKER_MOUNT_DROPIN", paths["snap_dropin"])
     monkeypatch.setattr(nas_mod, "SMB_CREDENTIALS_FILE", paths["creds"])
     return paths
 
@@ -436,6 +437,16 @@ def test_docker_dependency_written_and_cleared(
     configure_docker_mount_dependency(None)
     assert not system_paths["dropin"].exists()
     assert runner.commands("systemctl") == [["systemctl", "daemon-reload"]] * 2
+
+
+def test_docker_dependency_targets_snap_dockerd(
+    runner: FakeRunner, system_paths: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    configure_docker_mount_dependency("/mnt/media")  # apt Docker first
+    monkeypatch.setattr(snap_docker, "snap_docker_path", lambda: "/snap/bin/docker")
+    configure_docker_mount_dependency("/mnt/media")
+    assert system_paths["snap_dropin"].read_text() == "[Unit]\nRequiresMountsFor=/mnt/media\n"
+    assert not system_paths["dropin"].exists()
 
 
 def test_docker_dependency_dry_run(runner: FakeRunner, system_paths: dict[str, Path]) -> None:

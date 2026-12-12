@@ -1,6 +1,6 @@
 # automated_arr
 
-Interactive, TRaSH-Guides-compliant `*arr` stack installer, NAS share discoverer, and auto-configurator for Ubuntu Server (tested on **Ubuntu Server 26.04.1 LTS**).
+Interactive, TRaSH-Guides-compliant `*arr` stack installer, NAS share discoverer, and auto-configurator for Ubuntu Server (tested on **Ubuntu Server 26.04.1 LTS**) and Ubuntu-based distributions such as **Pop!_OS 24.04 LTS**.
 
 ## Features
 
@@ -49,6 +49,23 @@ sudo ./install.sh
 > sudo ./install.sh
 > ```
 
+### Pop!_OS and other Ubuntu-based distributions
+
+The installer reads `UBUNTU_CODENAME` from `/etc/os-release`, so on Pop!_OS 24.04 it installs Docker CE from Docker's `noble` repository.
+
+#### Docker installed as a snap
+
+On desktops Docker is often the snap package (`which docker` prints `/snap/bin/docker`). The installer keeps it. Replacing it would delete every image, container and volume it holds. Snap Docker runs in a sandbox with its own view of the filesystem, though:
+
+- It can use folders under `/home` (but not inside hidden folders directly in your home, such as `~/.local`), `/media` and `/mnt`.
+- It cannot read files in `/etc`, and bind mounts from `/srv` or `/opt` show empty folders, so media written there would never reach your disk.
+
+So with snap Docker, put the stack directory and the media folder under your home folder (a NAS mount point under `/mnt` or `/media` is fine). The installer checks this before it changes anything, and the wizard suggests `~/media` in place of `/srv/media`:
+
+```bash
+sudo ./install.sh --stack-dir /home/<you>/arr-stack
+```
+
 ### Optional CLI Flags
 
 - **Preview without making changes**:
@@ -65,13 +82,13 @@ sudo ./install.sh
   # or
   sudo ARR_STACK_DIR=/data/arr-stack ./install.sh
   ```
-  The directory must be an absolute path. `--stack-dir` wins over `ARR_STACK_DIR`. After a successful install the directory is recorded in `/etc/arr-stack/stack_dir`, so later runs of `sudo ./install.sh` reuse it without the flag. Changing it later starts a fresh stack in the new directory: stop the old one first (`docker compose down` in the old directory), or move the directory and pass the new path.
+  The directory can be absolute or relative; a relative path is taken from the directory you run the installer in (for example `--stack-dir ../arr-stack`) and is recorded as an absolute path. A leading `~` is refused, because under `sudo` it would point to root's home. `--stack-dir` wins over `ARR_STACK_DIR`. After a successful install the directory is recorded in `/etc/arr-stack/stack_dir`, so later runs of `sudo ./install.sh` reuse it without the flag. Changing it later starts a fresh stack in the new directory: stop the old one first (`docker compose down` in the old directory), or move the directory and pass the new path.
 
 ## Gluetun VPN Setup & Getting Provider Credentials
 
 When you select **VPN-Protected `*arr` Stack with Gluetun kill-switch** at the start of `sudo ./install.sh`, routed containers (qBittorrent by default, and optionally Prowlarr) share Gluetun's network namespace. If the VPN drops, Gluetun's built-in firewall blocks all traffic automatically.
 
-> **Important:** In Gluetun mode, qBittorrent's WebUI stays on `:8081` (published via Gluetun), host torrent port `6881` is closed, and Radarr/Sonarr/Lidarr are automatically configured to reach qBittorrent at `gluetun:8081`. Credentials are saved root-only (`0600`) in `/etc/arr-stack/.gluetun.env`.
+> **Important:** In Gluetun mode, qBittorrent's WebUI stays on `:8081` (published via Gluetun), host torrent port `6881` is closed, and Radarr/Sonarr/Lidarr are automatically configured to reach qBittorrent at `gluetun:8081`. Credentials are saved root-only (`0600`) in `<stack directory>/secrets/.gluetun.env`; a file left in `/etc/arr-stack/.gluetun.env` by an older installer is moved there on the next run.
 
 ### How to get credentials for each provider
 
@@ -123,7 +140,7 @@ Paths below use the default stack directory, `/opt/arr-stack`; see `--stack-dir`
 | `/opt/arr-stack/config/<app>` | App configs & SQLite databases (always on local SSD) |
 | `/etc/arr-stack/.smbcredentials` | Root-only (`0600`) SMB credentials when SMB auth is used |
 | `/etc/arr-stack/stack_dir` | Stack directory of the last successful install, reused by later runs |
-| `/etc/arr-stack/.gluetun.env` | Root-only (`0600`) Gluetun VPN private keys / credentials when VPN mode is enabled |
+| `/opt/arr-stack/secrets/.gluetun.env` | Root-only (`0600`) Gluetun VPN private keys / credentials when VPN mode is enabled |
 | `/etc/systemd/system/docker.service.d/arr-mounts.conf` | Ensures Docker waits for NAS mount before starting containers |
 
 ## Development & Tests

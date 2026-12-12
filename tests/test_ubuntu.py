@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from arr_installer.system import ubuntu
+from arr_installer.system import snap_docker, ubuntu
 from arr_installer.system.ubuntu import (
     detect_system_info,
     ensure_docker_installed,
@@ -232,6 +232,22 @@ def test_detect_system_info_sudo_user(
     assert info.primary_ip == "192.168.1.5" and info.hostname == "arrbox"
 
 
+@pytest.mark.parametrize(
+    ("os_rel", "expected"),
+    [
+        # Pop!_OS 24.04
+        ({"ID": "pop", "VERSION_CODENAME": "noble", "UBUNTU_CODENAME": "noble"}, "noble"),
+        # Linux Mint names its releases itself; Docker's repo only knows the Ubuntu base.
+        ({"ID": "linuxmint", "VERSION_CODENAME": "wilma", "UBUNTU_CODENAME": "noble"}, "noble"),
+        ({"ID": "ubuntu", "VERSION_CODENAME": "resolute"}, "resolute"),
+        ({"ID": "ubuntu", "VERSION_CODENAME": "x", "UBUNTU_CODENAME": ""}, "x"),
+        ({}, "resolute"),
+    ],
+)
+def test_ubuntu_codename(os_rel: dict[str, str], expected: str) -> None:
+    assert ubuntu._ubuntu_codename(os_rel) == expected
+
+
 def test_detect_system_info_root_prefers_uid_1000(fake_host: dict[str, Any]) -> None:
     fake_host["dri"] = False
     info = detect_system_info()  # no SUDO_USER/USER -> "root"
@@ -291,6 +307,23 @@ def test_is_docker_installed(monkeypatch: pytest.MonkeyPatch, runner: FakeRunner
     assert not is_docker_installed()
 
 
+def test_docker_install_keeps_snap_docker(
+    monkeypatch: pytest.MonkeyPatch, docker_env: FakeRunner
+) -> None:
+    monkeypatch.setattr(snap_docker, "snap_docker_path", lambda: "/snap/bin/docker")
+    monkeypatch.setattr(ubuntu, "_try_install_official_docker", _fail_if_called)
+    ensure_docker_installed(QUIET, username="alice")
+    assert docker_env.calls == [
+        ["systemctl", "enable", "--now", "snap.docker.dockerd.service"],
+        ["usermod", "-aG", "docker", "alice"],
+    ]
+    assert docker_env.commands("apt-get") == []
+
+
+def _fail_if_called(*args: Any, **kwargs: Any) -> bool:
+    raise AssertionError("must not install Docker over the snap")
+
+
 @pytest.fixture
 def docker_env(monkeypatch: pytest.MonkeyPatch, runner: FakeRunner) -> FakeRunner:
     monkeypatch.setattr(
@@ -305,7 +338,7 @@ def test_docker_already_installed_adds_user_to_group(
     monkeypatch.setattr(ubuntu, "is_docker_installed", lambda: True)
     ensure_docker_installed(QUIET, username="alice")
     assert docker_env.calls == [
-        ["systemctl", "enable", "--now", "docker"],
+        ["systemctl", "enable", "--now", "docker.service"],
         ["usermod", "-aG", "docker", "alice"],
     ]
 

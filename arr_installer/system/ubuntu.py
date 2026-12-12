@@ -14,6 +14,7 @@ from pathlib import Path
 from rich.console import Console
 
 from arr_installer.schemas import SystemInfo
+from arr_installer.system import snap_docker
 
 
 def run_cmd(
@@ -48,6 +49,15 @@ def _read_os_release() -> dict[str, str]:
             k, v = line.split("=", 1)
             info[k.strip()] = v.strip().strip('"')
     return info
+
+
+def _ubuntu_codename(os_rel: dict[str, str]) -> str:
+    """Return the Ubuntu release codename, also on derivatives such as Pop!_OS or Mint.
+
+    Derivatives set ``UBUNTU_CODENAME`` to the Ubuntu release they are built on, while their
+    ``VERSION_CODENAME`` may be their own name (Mint's "wilma"), which download.docker.com lacks.
+    """
+    return os_rel.get("UBUNTU_CODENAME") or os_rel.get("VERSION_CODENAME") or "resolute"
 
 
 def lan_subnet_for_ip(ip: str) -> str:
@@ -126,7 +136,7 @@ def detect_system_info() -> SystemInfo:
 
     return SystemInfo(
         os_pretty_name=os_rel.get("PRETTY_NAME", "Ubuntu Server"),
-        codename=os_rel.get("VERSION_CODENAME", "resolute"),
+        codename=_ubuntu_codename(os_rel),
         default_user=sudo_user,
         default_uid=uid,
         default_gid=gid,
@@ -189,6 +199,17 @@ def ensure_docker_installed(
     dry_run: bool = False,
 ) -> None:
     """Install Docker Engine & Compose v2 (official repo with Ubuntu fallback)."""
+    snap_path = snap_docker.snap_docker_path()
+    if snap_path:
+        # Keep the snap: replacing it would delete every image, container and volume it holds.
+        console.print(
+            f"[green]✓[/green] Docker is installed as a snap ([cyan]{snap_path}[/cyan]); using it. "
+            "Stack, media and download folders must be under /home, /media or /mnt."
+        )
+        _ensure_docker_service_and_group(
+            console, username=username, dry_run=dry_run, unit=snap_docker.SNAP_DOCKER_UNIT
+        )
+        return
     if is_docker_installed():
         console.print("[green]✓[/green] Docker Engine & Compose v2 already installed.")
         _ensure_docker_service_and_group(console, username=username, dry_run=dry_run)
@@ -278,11 +299,15 @@ def _try_install_official_docker(codename: str, env: dict[str, str]) -> bool:
 
 
 def _ensure_docker_service_and_group(
-    console: Console, *, username: str | None, dry_run: bool
+    console: Console,
+    *,
+    username: str | None,
+    dry_run: bool,
+    unit: str = snap_docker.APT_DOCKER_UNIT,
 ) -> None:
     if dry_run:
         return
-    run_cmd(["systemctl", "enable", "--now", "docker"], check=False, capture=True)
+    run_cmd(["systemctl", "enable", "--now", unit], check=False, capture=True)
     if username and username != "root":
         try:
             pwd.getpwnam(username)

@@ -43,6 +43,7 @@ from arr_installer.system.nas import (
     discover_nfs_shares,
     discover_smb_shares,
 )
+from arr_installer.system.snap_docker import default_host_dir, validate_host_dir
 from arr_installer.system.storage import directory_has_files
 from arr_installer.system.ubuntu import SystemInfo, lan_subnet_for_ip
 
@@ -702,7 +703,7 @@ def _prompt_nas_storage(
             questionary.text(
                 "Local mount point on this Ubuntu server:",
                 default=default_mp,
-                validate=lambda v: True if v.strip().startswith("/") else "Use an absolute path",
+                validate=validate_host_dir,
                 style=_STYLE,
             )
         ).strip()
@@ -763,12 +764,12 @@ def _prompt_storage(
     )
 
     if mode == "local":
-        default_local = prev.local_path or str(DEFAULT_LOCAL_MEDIA_DIR)
+        default_local = prev.local_path or str(default_host_dir(DEFAULT_LOCAL_MEDIA_DIR, "media"))
         local_path = _ask(
             questionary.text(
                 "Enter the local folder path for media & downloads:",
                 default=default_local,
-                validate=lambda v: True if v.strip().startswith("/") else "Use an absolute path",
+                validate=validate_host_dir,
                 style=_STYLE,
             )
         ).strip()
@@ -808,9 +809,7 @@ def _prompt_storage(
                 questionary.text(
                     "Local SSD folder for SABnzbd incomplete downloads:",
                     default=local_inc_path,
-                    validate=lambda v: (
-                        True if v.strip().startswith("/") else "Use an absolute path"
-                    ),
+                    validate=validate_host_dir,
                     style=_STYLE,
                 )
             ).strip()

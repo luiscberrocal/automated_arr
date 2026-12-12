@@ -16,24 +16,39 @@ DEFAULT_STACK_DIR = Path("/opt/arr-stack")
 STACK_DIR_POINTER_FILE = Path("/etc/arr-stack/stack_dir")
 
 
-def validate_stack_dir(raw: str) -> Path:
-    """Return `raw` as a normalized absolute path, or raise ValueError."""
+def validate_stack_dir(raw: str, *, base: Path | None = None) -> Path:
+    """Return `raw` as a normalized absolute path, or raise ValueError.
+
+    A relative `raw` is joined to `base` (normally the current directory). Without
+    a `base`, relative paths are rejected. Symlinks are kept as given, not resolved.
+    """
     value = raw.strip()
     if not value:
         raise ValueError("The stack directory must not be empty.")
     if any(ch in value for ch in "\n\r\0"):
         raise ValueError("The stack directory must not contain control characters.")
+    if value.startswith("~"):
+        raise ValueError(
+            f"The stack directory {value!r} starts with '~', which is not expanded here "
+            "(under sudo it would be root's home). Use an absolute or relative path instead."
+        )
     path = Path(value)
     if not path.is_absolute():
-        raise ValueError(f"The stack directory must be an absolute path, got {value!r}.")
-    normalized = Path(os.path.normpath(path))
+        if base is None:
+            raise ValueError(f"The stack directory must be an absolute path, got {value!r}.")
+        path = base / path
+    # normpath keeps a leading "//" (POSIX allows it); collapse it like realpath in install.sh.
+    normalized = Path("/" + os.path.normpath(path).lstrip("/"))
     if normalized == Path("/"):
         raise ValueError("The stack directory must not be the filesystem root.")
     return normalized
 
 
 def read_stack_dir_pointer(pointer_file: Path = STACK_DIR_POINTER_FILE) -> Path | None:
-    """Return the directory recorded by the last install, or None if absent or invalid."""
+    """Return the directory recorded by the last install, or None if absent or invalid.
+
+    The installer always records an absolute path, so a relative one is treated as invalid.
+    """
     try:
         raw = pointer_file.read_text(encoding="utf-8")
     except OSError:
@@ -53,7 +68,7 @@ def resolve_stack_dir(
     environ = os.environ if env is None else env
     raw = environ.get(STACK_DIR_ENV_VAR, "")
     if raw.strip():
-        return validate_stack_dir(raw)
+        return validate_stack_dir(raw, base=Path.cwd())
     return read_stack_dir_pointer(pointer_file) or DEFAULT_STACK_DIR
 
 

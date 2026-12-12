@@ -7,7 +7,7 @@ from pathlib import Path
 
 import httpx
 
-from arr_installer.constants import CONFIG_DIR, GLUETUN_ENV_FILE
+from arr_installer.constants import CONFIG_DIR, GLUETUN_ENV_FILE, LEGACY_GLUETUN_ENV_FILE
 from arr_installer.models import RuntimeSecrets, VpnConfig
 from arr_installer.parsing import is_ascii_digits
 from arr_installer.schemas import VpnProviderSpec
@@ -190,7 +190,7 @@ def build_gluetun_secret_env(
     vpn: VpnConfig,
     secrets: RuntimeSecrets,
 ) -> dict[str, str]:
-    """Build secret-only environment variables for root-only `/etc/arr-stack/.gluetun.env`."""
+    """Build secret-only environment variables for the root-only Gluetun env file."""
     env: dict[str, str] = {}
 
     def put(key: str, value: str | None) -> None:
@@ -245,6 +245,29 @@ def write_gluetun_env_file(
         path.chmod(0o600)
     except PermissionError:
         pass
+
+
+def migrate_legacy_gluetun_env_file(
+    *,
+    legacy: Path = LEGACY_GLUETUN_ENV_FILE,
+    path: Path = GLUETUN_ENV_FILE,
+    dry_run: bool = False,
+) -> bool:
+    """Move credentials saved in /etc/arr-stack by older installers into the stack directory.
+
+    Returns True when a file was moved. A file already at ``path`` wins; the legacy copy is
+    then left alone so nothing is overwritten.
+    """
+    if dry_run or path.exists() or not legacy.exists():
+        return False
+    env_vars: dict[str, str] = {}
+    for line in legacy.read_text(encoding="utf-8").splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip():
+            env_vars[key.strip()] = value
+    write_gluetun_env_file(env_vars, path=path)
+    legacy.unlink()
+    return True
 
 
 def install_custom_openvpn_config(
