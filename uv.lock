@@ -41,7 +41,7 @@ dependencies = [
     { name = "rich" },
 ]
 
-[package.optional-dependencies]
+[package.dev-dependencies]
 dev = [
     { name = "bump-my-version" },
     { name = "factory-boy" },
@@ -56,23 +56,26 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "bump-my-version", marker = "extra == 'dev'", specifier = "==1.8.7" },
-    { name = "factory-boy", marker = "extra == 'dev'", specifier = "==3.3.3" },
     { name = "httpx", specifier = "==0.29.0" },
-    { name = "hypothesis", marker = "extra == 'dev'", specifier = "==6.173.0" },
     { name = "jinja2", specifier = "==3.1.6" },
     { name = "pydantic", specifier = "==2.14.4" },
-    { name = "pyrefly", marker = "extra == 'dev'", specifier = "==1.5.3" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = "==9.2.0" },
-    { name = "pytest-cov", marker = "extra == 'dev'", specifier = "==7.1.0" },
     { name = "pyyaml", specifier = "==6.0.4" },
     { name = "questionary", specifier = "==2.1.1" },
-    { name = "respx", marker = "extra == 'dev'", specifier = "==0.23.1" },
     { name = "rich", specifier = "==15.0.0" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = "==0.17.7" },
-    { name = "types-pyyaml", marker = "extra == 'dev'", specifier = "==6.0.12.20261206" },
 ]
-provides-extras = ["dev"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "bump-my-version", specifier = "==1.8.7" },
+    { name = "factory-boy", specifier = "==3.3.3" },
+    { name = "hypothesis", specifier = "==6.173.0" },
+    { name = "pyrefly", specifier = "==1.5.3" },
+    { name = "pytest", specifier = "==9.2.0" },
+    { name = "pytest-cov", specifier = "==7.1.0" },
+    { name = "respx", specifier = "==0.23.1" },
+    { name = "ruff", specifier = "==0.17.7" },
+    { name = "types-pyyaml", specifier = "==6.0.12.20261206" },
+]
 
 [[package]]
 name = "bracex"
@@ -307,8 +310,8 @@ name = "httpcore2"
 version = "2.18.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "h11" },
-    { name = "truststore" },
+    { name = "h11", marker = "python_full_version < '3.12' or sys_platform != 'emscripten'" },
+    { name = "truststore", marker = "python_full_version < '3.12' or sys_platform != 'emscripten'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/5b/0a/1876043c01e3b70e99f7191e7ee27d7814ce78c53bbd45192fe49b4b1f1d/httpcore2-2.18.1.tar.gz", hash = "sha256:102fedc5041ea203b7776445c5a3a41566d8225b030a4bb33cd9c7486645cd5e", size = 72736, upload-time = "2026-12-07T12:51:55.224Z" }
 wheels = [

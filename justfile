@@ -4,8 +4,7 @@ default:
 
 # Install the project with dev dependencies into .venv
 install:
-    uv venv --allow-existing
-    uv pip install -e ".[dev]"
+    uv sync
 
 # Run the test suite
 test *args:
