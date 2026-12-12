@@ -95,6 +95,7 @@ def deps(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace:
         "configure_jellyfin",
         "configure_homepage",
         "save_state",
+        "write_stack_dir_pointer",
         "run_verification",
     ]
     rec = SimpleNamespace(log=log, tmp=tmp_path)
@@ -164,6 +165,7 @@ def test_first_install_runs_all_phases_in_order(deps: SimpleNamespace) -> None:
         "wait_for_http",
         "configure_homepage",
         "save_state",
+        "write_stack_dir_pointer",
         "run_verification",
     ]
     prowlarr_kwargs = deps.configure_prowlarr.calls[0][1]
@@ -446,6 +448,10 @@ def main_deps(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         setattr(rec, name, r)
         monkeypatch.setattr(cli, name, r)
     monkeypatch.setattr(cli, "Console", lambda: QUIET)
+    monkeypatch.setattr(cli, "STACK_DIR", Path("/data/arr-stack"))
+    # Kept out of `log` so the phase-order assertions stay about deployment steps.
+    rec.read_stack_dir_pointer = Recorder("read_stack_dir_pointer", [], None)
+    monkeypatch.setattr(cli, "read_stack_dir_pointer", rec.read_stack_dir_pointer)
     return rec
 
 
@@ -474,3 +480,30 @@ def test_main_non_interactive(main_deps: SimpleNamespace) -> None:
 def test_main_error_handling(main_deps: SimpleNamespace, exc: BaseException, code: int) -> None:
     main_deps.execute_deployment.returns = exc
     assert cli.main([]) == code
+
+
+def test_main_accepts_stack_dir_matching_loaded_dir(main_deps: SimpleNamespace) -> None:
+    assert cli.main(["--stack-dir", "/data/arr-stack/", "--dry-run"]) == 0
+    assert "execute_deployment" in main_deps.log
+
+
+def test_main_rejects_stack_dir_not_applied_at_import(main_deps: SimpleNamespace) -> None:
+    assert cli.main(["--stack-dir", "/elsewhere"]) == 2
+    assert main_deps.log == []
+
+
+def test_main_rejects_relative_stack_dir(main_deps: SimpleNamespace) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["--stack-dir", "relative/dir"])
+    assert excinfo.value.code == 2
+
+
+def test_main_warns_when_previous_install_lives_elsewhere(
+    main_deps: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "state.json").write_text("{}", encoding="utf-8")
+    main_deps.read_stack_dir_pointer.returns = tmp_path
+    console = Console(record=True, width=200)
+    monkeypatch.setattr(cli, "Console", lambda: console)
+    assert cli.main([]) == 0
+    assert f"existing stack is installed in {tmp_path}" in console.export_text()

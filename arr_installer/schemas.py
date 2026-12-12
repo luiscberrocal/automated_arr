@@ -29,6 +29,7 @@ from pydantic import (
     model_validator,
 )
 
+from arr_installer.constants import DEFAULT_LOCAL_INCOMPLETE_DIR
 from arr_installer.parsing import has_parent_segment
 
 StorageMode = Literal["local", "nas"]
@@ -136,7 +137,7 @@ class StorageConfig(Schema):
         "on a local SSD to spare the NAS.",
     )
     sabnzbd_local_incomplete_path: str = Field(
-        default="/opt/arr-stack/incomplete",
+        default_factory=lambda: str(DEFAULT_LOCAL_INCOMPLETE_DIR),
         description="Host folder for incomplete downloads when the mode is 'local_ssd'.",
     )
 

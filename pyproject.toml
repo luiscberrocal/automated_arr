@@ -31,7 +31,7 @@ dev = [
 ]
 
 [project.scripts]
-arr-installer = "arr_installer.cli:main"
+arr-installer = "arr_installer.entry:main"
 
 [tool.setuptools.packages.find]
 include = ["arr_installer*"]

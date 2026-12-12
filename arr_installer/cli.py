@@ -21,7 +21,7 @@ from arr_installer.configurators.radarr import configure_radarr
 from arr_installer.configurators.recyclarr import configure_recyclarr
 from arr_installer.configurators.sabnzbd import configure_sabnzbd
 from arr_installer.configurators.sonarr import configure_sonarr
-from arr_installer.constants import CONFIG_DIR, GLUETUN_ENV_FILE
+from arr_installer.constants import CONFIG_DIR, GLUETUN_ENV_FILE, STACK_DIR
 from arr_installer.docker.compose import compose_down, compose_up, write_compose_files
 from arr_installer.docker.vpn import (
     build_gluetun_secret_env,
@@ -30,6 +30,12 @@ from arr_installer.docker.vpn import (
 )
 from arr_installer.models import IndexerSpec, MigrationAction, RuntimeSecrets, StackState
 from arr_installer.parsing import is_ascii_digits
+from arr_installer.paths import (
+    STACK_DIR_ENV_VAR,
+    read_stack_dir_pointer,
+    validate_stack_dir,
+    write_stack_dir_pointer,
+)
 from arr_installer.state import diff_states, load_state, save_state
 from arr_installer.system.nas import apply_nas_mount
 from arr_installer.system.storage import ensure_trash_directories, migrate_storage_data
@@ -343,6 +349,7 @@ def execute_deployment(
         )
 
     save_state(state)
+    write_stack_dir_pointer(STACK_DIR)
 
     console.rule("[bold cyan]Phase 5: Verification[/bold cyan]")
     report = run_verification(state, primary_ip=sys_info.primary_ip, console=console)
@@ -365,9 +372,40 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Run non-interactively using a JSON configuration file",
     )
+    parser.add_argument(
+        "--stack-dir",
+        default=None,
+        help=(
+            f"Install directory for the stack (default: ${STACK_DIR_ENV_VAR}, "
+            "else the directory of the last install, else /opt/arr-stack)"
+        ),
+    )
     args = parser.parse_args(argv)
 
     console = Console()
+    if args.stack_dir is not None:
+        try:
+            requested = validate_stack_dir(args.stack_dir)
+        except ValueError as exc:
+            parser.error(f"--stack-dir: {exc}")
+        if requested != STACK_DIR:
+            # Paths were bound when the package was imported; only the entry point can apply it.
+            console.print(
+                f"[bold red]Error:[/bold red] --stack-dir {requested} was given after the "
+                f"installer loaded with {STACK_DIR}. Run it through the `arr-installer` command."
+            )
+            return 2
+
+    previous = read_stack_dir_pointer()
+    if previous is not None and previous != STACK_DIR and (previous / "state.json").exists():
+        console.print(
+            f"[yellow]Warning:[/yellow] an existing stack is installed in [cyan]{previous}[/cyan], "
+            f"but this run uses [cyan]{STACK_DIR}[/cyan]. Its settings will not be reused, and "
+            "its containers share names with the new stack. Stop it first with "
+            f"[bold]docker compose down[/bold] in {previous}, or pass --stack-dir {previous}."
+        )
+    console.print(f"Stack directory: [cyan]{STACK_DIR}[/cyan]")
+
     try:
         sys_info = detect_system_info()
         existing = load_state()

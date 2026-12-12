@@ -2,7 +2,10 @@
 
 from pathlib import Path
 
-STACK_DIR = Path("/opt/arr-stack")
+from arr_installer.paths import resolve_stack_dir
+
+# Resolved once at import: ARR_STACK_DIR (set by --stack-dir), the last install, or /opt/arr-stack.
+STACK_DIR = resolve_stack_dir()
 CONFIG_DIR = STACK_DIR / "config"
 STATE_FILE = STACK_DIR / "state.json"
 COMPOSE_FILE = STACK_DIR / "docker-compose.yml"

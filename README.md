@@ -59,6 +59,13 @@ sudo ./install.sh
   ```bash
   sudo ./install.sh --config my-stack.json
   ```
+- **Install somewhere other than `/opt/arr-stack`** (keep it on a local disk, not the NAS):
+  ```bash
+  sudo ./install.sh --stack-dir /data/arr-stack
+  # or
+  sudo ARR_STACK_DIR=/data/arr-stack ./install.sh
+  ```
+  The directory must be an absolute path. `--stack-dir` wins over `ARR_STACK_DIR`. After a successful install the directory is recorded in `/etc/arr-stack/stack_dir`, so later runs of `sudo ./install.sh` reuse it without the flag. Changing it later starts a fresh stack in the new directory: stop the old one first (`docker compose down` in the old directory), or move the directory and pass the new path.
 
 ## Gluetun VPN Setup & Getting Provider Credentials
 
@@ -106,6 +113,8 @@ At the end of installation, the Verification Dashboard automatically queries the
 
 ## Architecture & Paths on Server
 
+Paths below use the default stack directory, `/opt/arr-stack`; see `--stack-dir` above to change it.
+
 | Path | Purpose |
 | :--- | :--- |
 | `/opt/arr-stack/docker-compose.yml` | Generated Compose stack |
@@ -113,6 +122,7 @@ At the end of installation, the Verification Dashboard automatically queries the
 | `/opt/arr-stack/state.json` | Persisted wizard selections for re-runs & migrations |
 | `/opt/arr-stack/config/<app>` | App configs & SQLite databases (always on local SSD) |
 | `/etc/arr-stack/.smbcredentials` | Root-only (`0600`) SMB credentials when SMB auth is used |
+| `/etc/arr-stack/stack_dir` | Stack directory of the last successful install, reused by later runs |
 | `/etc/arr-stack/.gluetun.env` | Root-only (`0600`) Gluetun VPN private keys / credentials when VPN mode is enabled |
 | `/etc/systemd/system/docker.service.d/arr-mounts.conf` | Ensures Docker waits for NAS mount before starting containers |
 
