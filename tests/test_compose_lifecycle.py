@@ -15,6 +15,7 @@ from arr_installer.docker.compose import (
     render_compose_yaml,
     render_env_file,
     render_recyclarr_yaml,
+    render_stack_justfile,
     write_compose_files,
 )
 from arr_installer.models import StackState, StorageConfig
@@ -113,7 +114,18 @@ def test_write_compose_files_writes_both(tmp_path: Path) -> None:
     assert compose_path.read_text(encoding="utf-8") == render_compose_yaml(_state())
     assert set(yaml.safe_load(compose_path.read_text())["services"]) == {"radarr", "sonarr"}
     assert env_path.read_text(encoding="utf-8") == render_env_file(_state())
+    justfile = (tmp_path / "stack" / "justfile").read_text(encoding="utf-8")
+    assert justfile == render_stack_justfile()
     assert "Generated" in console.export_text()
+
+
+def test_stack_justfile_has_compose_recipes() -> None:
+    text = render_stack_justfile()
+    for recipe in ("up *services:", "down:", "restart *services:", "update:", "ps:", "logs"):
+        assert f"\n{recipe}" in text
+    # just's own {{ }} interpolation must survive Jinja rendering
+    assert "{{dc}} up -d --force-recreate --remove-orphans {{services}}" in text
+    assert 'dc := "sudo env -u COMPOSE_FILE docker compose -f docker-compose.yml"' in text
 
 
 def test_write_compose_files_dry_run_writes_nothing(tmp_path: Path) -> None:
@@ -126,7 +138,9 @@ def test_write_compose_files_dry_run_writes_nothing(tmp_path: Path) -> None:
     )
 
     assert not compose_path.parent.exists()
-    assert "(dry-run) Would write" in console.export_text()
+    output = console.export_text()
+    assert "(dry-run) Would write" in output
+    assert "justfile" in output
 
 
 # --- compose_down ----------------------------------------------------------

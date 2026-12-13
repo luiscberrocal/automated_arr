@@ -136,6 +136,7 @@ Paths below use the default stack directory, `/opt/arr-stack`; see `--stack-dir`
 | :--- | :--- |
 | `/opt/arr-stack/docker-compose.yml` | Generated Compose stack |
 | `/opt/arr-stack/.env` | PUID/PGID, TZ, `MEDIA_ROOT`, `CONFIG_DIR` |
+| `/opt/arr-stack/justfile` | Compose shortcuts — run `just up`, `just down`, `just restart [service]`, `just update`, `just ps`, `just logs [service]` from the stack directory |
 | `/opt/arr-stack/state.json` | Persisted wizard selections for re-runs & migrations |
 | `/opt/arr-stack/config/<app>` | App configs & SQLite databases (always on local SSD) |
 | `/etc/arr-stack/.smbcredentials` | Root-only (`0600`) SMB credentials when SMB auth is used |

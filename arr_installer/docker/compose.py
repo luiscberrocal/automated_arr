@@ -106,27 +106,38 @@ def render_recyclarr_yaml(state: StackState) -> str:
     )
 
 
+def render_stack_justfile() -> str:
+    """Render the stack's justfile with simple docker compose recipes (up/down/restart...)."""
+    return _JINJA_ENV.get_template("justfile.j2").render()
+
+
 def write_compose_files(
     state: StackState,
     console: Console,
     *,
     compose_path: Path = COMPOSE_FILE,
     env_path: Path = ENV_FILE,
+    justfile_path: Path | None = None,
     dry_run: bool = False,
 ) -> None:
-    """Write docker-compose.yml and .env to STACK_DIR."""
+    """Write docker-compose.yml, .env and a compose-helper justfile to STACK_DIR."""
     compose_content = render_compose_yaml(state)
     env_content = render_env_file(state)
+    justfile_path = justfile_path or compose_path.parent / "justfile"
 
     if dry_run:
-        console.print(f"[dim](dry-run) Would write {compose_path} and {env_path}.[/dim]")
+        console.print(
+            f"[dim](dry-run) Would write {compose_path}, {env_path} and {justfile_path}.[/dim]"
+        )
         return
 
     compose_path.parent.mkdir(parents=True, exist_ok=True)
     compose_path.write_text(compose_content, encoding="utf-8")
     env_path.write_text(env_content, encoding="utf-8")
+    justfile_path.write_text(render_stack_justfile(), encoding="utf-8")
     console.print(
-        f"[green]✓[/green] Generated [cyan]{compose_path}[/cyan] and [cyan]{env_path}[/cyan]."
+        f"[green]✓[/green] Generated [cyan]{compose_path}[/cyan], [cyan]{env_path}[/cyan] "
+        f"and [cyan]{justfile_path}[/cyan]."
     )
 
 
