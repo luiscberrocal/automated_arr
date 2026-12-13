@@ -24,6 +24,11 @@ Interactive, TRaSH-Guides-compliant `*arr` stack installer, NAS share discoverer
   - Homepage has no login of its own, so the installer puts a small Caddy proxy (`homepage-auth`) in front of it on `:3000` and Homepage itself is not published. The dashboard shows your API keys and stack status, so it gets its **own** username and password: the wizard refuses the `*arr` admin username or password. The default username is `dashboard`.
   - The password is stored only as a bcrypt hash, in `config/homepage-auth/Caddyfile` (root-only). On re-runs you can keep the saved login or set a new one.
   - With `--config`, set `secrets.homepage_username` and `secrets.homepage_password`. If no password is given and none is saved, one is generated and saved root-only in `secrets/.homepage_password` in the stack directory.
+- **Optional Public Domain (reverse proxy, off by default)**:
+  - Give a base domain (e.g. `home.example.com`) and each web app is reached at `<app>.<domain>`: `homepage.home.example.com`, `sonarr.home.example.com`, `qbittorrent.home.example.com`, and so on. Choose HTTP or HTTPS for the proxy.
+  - The installer points the Homepage tiles and printed URLs at those names, adds SABnzbd's name to its hostname allow-list, and writes a ready-to-use nginx config to `nginx/arr-stack.conf` in the stack directory (one `server` block per app, with WebSocket support). Copy it to `/etc/nginx/conf.d/`, point DNS at the nginx host, and reload nginx. For HTTPS, run the `certbot --nginx` command printed at the top of that file.
+  - The Homepage name goes through the dashboard login. The apps stay reachable at `http://<server-ip>:<port>` too. Plain HTTP sends logins unencrypted, so use it only on a trusted network.
+  - With `--config`, set `"public_access": {"domain": "home.example.com", "scheme": "http"}`. Leave it out to keep it off.
 - **Optional Guided Indexer Setup (Prowlarr)**:
   - Tick popular Usenet indexers (**NZBgeek, NzbPlanet, DrunkenSlug, NZBFinder, DOGnzb, altHUB**, or Custom Newznab) and/or Torrent indexers (**YTS, EZTV, 1337x, Nyaa.si**, or Custom Torznab) right in the wizard — Prowlarr automatically syncs them straight into Radarr, Sonarr, and Lidarr.
 - **Local or Auto-Discovered NAS Storage**:

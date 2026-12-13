@@ -39,6 +39,7 @@ MigrationAction = Literal["copy_keep", "move", "skip"]
 VpnType = Literal["wireguard", "openvpn"]
 PinStrategy = Literal["label", "semver"]
 IndexerProtocol = Literal["usenet", "torrent"]
+PublicScheme = Literal["http", "https"]
 
 
 class Schema(BaseModel):
@@ -219,6 +220,40 @@ class VpnConfig(Schema):
         return self.enabled and app_id in self.routed_apps
 
 
+class PublicAccessConfig(Schema):
+    """Optional access through your own domain, behind a reverse proxy such as nginx.
+
+    Each web app is reached at ``<app id>.<domain>`` (e.g. ``sonarr.example.com``).
+    An empty domain turns the feature off: links then use the server IP and port.
+    """
+
+    domain: str = Field(
+        default="", description="Base domain the apps live under; empty turns this off."
+    )
+    scheme: PublicScheme = Field(
+        default="http", description="Scheme the reverse proxy serves (http or https)."
+    )
+
+    @field_validator("domain", mode="before")
+    @classmethod
+    def _normalize_domain(cls, value: Any) -> Any:
+        """Accept 'https://Example.com/' style input; reject anything that is not a hostname."""
+        if not isinstance(value, str):
+            return value
+        from arr_installer.public_access import normalize_domain, validate_domain
+
+        domain = normalize_domain(value)
+        error = validate_domain(domain) if domain else None
+        if error:
+            raise ValueError(error)
+        return domain
+
+    @property
+    def enabled(self) -> bool:
+        """True when a domain is set."""
+        return bool(self.domain)
+
+
 class VpnProviderSpec(FrozenSchema):
     """Declarative metadata for a Gluetun-supported VPN provider."""
 
@@ -376,6 +411,10 @@ class StackState(Schema):
     homepage_username: str = Field(
         default="dashboard",
         description="User for the Homepage dashboard login; differs from admin_username.",
+    )
+    public_access: PublicAccessConfig = Field(
+        default_factory=PublicAccessConfig,
+        description="Optional domain for reaching the apps through a reverse proxy.",
     )
     timezone: str = Field(default="Etc/UTC", description="IANA timezone passed to containers (TZ).")
     recyclarr_preset: str = Field(

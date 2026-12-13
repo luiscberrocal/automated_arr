@@ -54,6 +54,7 @@ from arr_installer.paths import (
     validate_stack_dir,
     write_stack_dir_pointer,
 )
+from arr_installer.public_access import app_url, write_nginx_example
 from arr_installer.state import diff_states, load_state, save_state
 from arr_installer.system.nas import apply_nas_mount
 from arr_installer.system.snap_docker import ensure_snap_docker_can_see
@@ -290,6 +291,8 @@ def execute_deployment(
         # The proxy mounts this file: it must exist before the stack starts.
         write_homepage_auth(state, result.secrets, console, dry_run=dry_run)
 
+    write_nginx_example(state, console, upstream_host=sys_info.primary_ip, dry_run=dry_run)
+
     write_compose_files(state, console, dry_run=dry_run)
     compose_up(console, pull=True, dry_run=dry_run)
 
@@ -432,7 +435,7 @@ def execute_deployment(
         wait_for_http("http://127.0.0.1:5055/api/v1/status", timeout=90.0)
         console.print(
             "[green]✓[/green] Seerr ready (sign in with Jellyfin at "
-            f"[cyan]http://{sys_info.primary_ip}:5055[/cyan] using [bold]http://jellyfin:8096[/bold])."
+            f"[cyan]{app_url(state, 'seerr', sys_info.primary_ip)}[/cyan] using [bold]http://jellyfin:8096[/bold])."
         )
 
     if "homepage" in state.apps:

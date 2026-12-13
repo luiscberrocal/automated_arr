@@ -12,6 +12,7 @@ from rich.console import Console
 
 from arr_installer.constants import CONFIG_DIR, JELLYFIN_API_KEY_FILE
 from arr_installer.models import StackState
+from arr_installer.public_access import app_url
 
 
 def _read_optional_text(path: Path) -> str:
@@ -94,7 +95,7 @@ def build_homepage_configs(
     if "jellyfin" in state.apps:
         entry: dict[str, Any] = {
             "icon": "jellyfin.png",
-            "href": f"http://{primary_ip}:8096",
+            "href": app_url(state, "jellyfin", primary_ip),
             "description": "Media Server",
             "server": "my-docker",
             "container": "jellyfin",
@@ -113,7 +114,7 @@ def build_homepage_configs(
     if "seerr" in state.apps:
         entry = {
             "icon": "seerr.png",
-            "href": f"http://{primary_ip}:5055",
+            "href": app_url(state, "seerr", primary_ip),
             "description": "Media Requests",
             "server": "my-docker",
             "container": "seerr",
@@ -129,7 +130,7 @@ def build_homepage_configs(
     if "bazarr" in state.apps:
         entry = {
             "icon": "bazarr.png",
-            "href": f"http://{primary_ip}:6767",
+            "href": app_url(state, "bazarr", primary_ip),
             "description": "Subtitles",
             "server": "my-docker",
             "container": "bazarr",
@@ -151,7 +152,7 @@ def build_homepage_configs(
         if app_id in state.apps:
             entry = {
                 "icon": icon,
-                "href": f"http://{primary_ip}:{port}",
+                "href": app_url(state, app_id, primary_ip),
                 "description": desc,
                 "server": "my-docker",
                 "container": app_id,
@@ -167,7 +168,7 @@ def build_homepage_configs(
     if "prowlarr" in state.apps:
         entry = {
             "icon": "prowlarr.png",
-            "href": f"http://{primary_ip}:9696",
+            "href": app_url(state, "prowlarr", primary_ip),
             "description": "Indexers" + (" (via VPN)" if state.vpn.routes_app("prowlarr") else ""),
             "server": "my-docker",
             "container": "prowlarr",
@@ -208,7 +209,7 @@ def build_homepage_configs(
     if "sabnzbd" in state.apps:
         entry = {
             "icon": "sabnzbd.png",
-            "href": f"http://{primary_ip}:8080",
+            "href": app_url(state, "sabnzbd", primary_ip),
             "description": "Usenet Downloader",
             "server": "my-docker",
             "container": "sabnzbd",
@@ -224,7 +225,7 @@ def build_homepage_configs(
     if "qbittorrent" in state.apps:
         entry = {
             "icon": "qbittorrent.png",
-            "href": f"http://{primary_ip}:8081",
+            "href": app_url(state, "qbittorrent", primary_ip),
             "description": "Torrents"
             + (" (via Gluetun VPN)" if state.vpn.routes_app("qbittorrent") else ""),
             "server": "my-docker",
@@ -326,6 +327,6 @@ def configure_homepage(
 
     console.print(
         f"[green]✓[/green] Homepage dashboard configured at "
-        f"[cyan]http://{primary_ip}:3000[/cyan] (live widgets & Docker stats enabled)."
+        f"[cyan]{app_url(state, 'homepage', primary_ip)}[/cyan] (live widgets & Docker stats enabled)."
     )
     return hp_dir

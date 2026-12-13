@@ -23,6 +23,7 @@ from arr_installer.constants import (
     DEFAULT_NAS_MOUNT_POINT,
     GLUETUN_ENV_FILE,
     HOMEPAGE_CADDYFILE,
+    NGINX_EXAMPLE_FILE,
     RECYCLARR_PRESETS,
     VPN_ROUTABLE_APPS,
 )
@@ -38,12 +39,14 @@ from arr_installer.models import (
     MigrationAction,
     NasConfig,
     NasShare,
+    PublicAccessConfig,
     RuntimeSecrets,
     StackState,
     StorageConfig,
     VpnConfig,
 )
 from arr_installer.parsing import has_parent_segment, is_ascii_digits
+from arr_installer.public_access import PUBLIC_WEB_APPS, normalize_domain, validate_domain
 from arr_installer.schemas import WizardResult
 from arr_installer.state import diff_states
 from arr_installer.system.nas import (
@@ -982,6 +985,12 @@ def _render_summary(
             if result.secrets.homepage_password
             else f"{state.homepage_username} (keeping the saved password)",
         )
+    if state.public_access.enabled:
+        table.add_row(
+            "Public Domain",
+            f"{state.public_access.scheme}://<app>.{state.public_access.domain} "
+            f"(nginx config: {NGINX_EXAMPLE_FILE})",
+        )
     table.add_row("Timezone", state.timezone)
     if "recyclarr" in state.apps and ("radarr" in state.apps or "sonarr" in state.apps):
         table.add_row(
@@ -1260,6 +1269,48 @@ def _prompt_homepage_credentials(
         print("Passwords did not match. Please try again.")
 
 
+def _prompt_public_access(existing: StackState | None, apps: list[str]) -> PublicAccessConfig:
+    """Optionally set a domain so each web app is reached at <app>.<domain> via a reverse proxy."""
+    current = existing.public_access if existing else PublicAccessConfig()
+    if not any(app_id in apps for app_id in PUBLIC_WEB_APPS):
+        return current
+    use_domain = _ask(
+        questionary.confirm(
+            "Reach the apps through your own domain behind a reverse proxy such as nginx "
+            "(e.g. sonarr.example.com)?",
+            default=current.enabled,
+            style=_STYLE,
+        )
+    )
+    if not use_domain:
+        return PublicAccessConfig()
+    domain = normalize_domain(
+        _ask(
+            questionary.text(
+                "Base domain (each app gets <app>.<domain>, e.g. home.example.com):",
+                default=current.domain,
+                validate=lambda v: validate_domain(normalize_domain(v)) or True,
+                style=_STYLE,
+            )
+        )
+    )
+    scheme = _ask(
+        questionary.select(
+            "Will the reverse proxy serve HTTP or HTTPS?",
+            choices=[
+                Choice(
+                    title="HTTP (trusted home network only: logins are sent unencrypted)",
+                    value="http",
+                ),
+                Choice(title="HTTPS (certificates on the proxy, e.g. certbot)", value="https"),
+            ],
+            default=current.scheme,
+            style=_STYLE,
+        )
+    )
+    return PublicAccessConfig(domain=domain, scheme=scheme)
+
+
 def run_wizard(
     sys_info: SystemInfo,
     existing: StackState | None,
@@ -1339,6 +1390,8 @@ def run_wizard(
             )
         )
 
+    public_access = _prompt_public_access(existing, apps)
+
     # 6. Optional SABnzbd Usenet server setup (available on both fresh installs & re-runs)
     if "sabnzbd" in apps:
         add_usenet = _ask(
@@ -1385,6 +1438,7 @@ def run_wizard(
         username=existing.username if existing else sys_info.default_user,
         admin_username=admin_username,
         homepage_username=homepage_username,
+        public_access=public_access,
         timezone=timezone,
         recyclarr_preset=recyclarr_preset,
         jellyfin_hw_transcoding=hw_transcoding and sys_info.has_dri,

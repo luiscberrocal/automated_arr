@@ -28,6 +28,8 @@ HOMEPAGE_CADDYFILE = HOMEPAGE_AUTH_DIR / "Caddyfile"
 # Password the installer generated when none was given (unattended runs only).
 HOMEPAGE_PASSWORD_FILE = SECRETS_DIR / ".homepage_password"
 DEFAULT_HOMEPAGE_USERNAME = "dashboard"
+# Starting-point nginx config written when a public domain is set.
+NGINX_EXAMPLE_FILE = STACK_DIR / "nginx" / "arr-stack.conf"
 
 FSTAB_PATH = Path("/etc/fstab")
 FSTAB_BEGIN_MARKER = "# BEGIN ARR-STACK MANAGED MOUNT"

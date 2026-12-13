@@ -14,6 +14,7 @@ from rich.table import Table
 from arr_installer.docker.registry import APP_REGISTRY
 from arr_installer.docker.vpn import read_gluetun_forwarded_port
 from arr_installer.models import StackState
+from arr_installer.public_access import app_url
 from arr_installer.schemas import VerificationReport, VpnVerification
 from arr_installer.system.nas import is_mount_active
 from arr_installer.system.ubuntu import run_cmd
@@ -246,7 +247,7 @@ def run_verification(
             table.add_row(
                 app.name,
                 "[green]ONLINE[/green]" if ok else "[red]OFFLINE[/red]",
-                f"http://{primary_ip}:{app.port}",
+                app_url(state, app_id, primary_ip),
             )
         else:
             table.add_row(app.name, "[green]CONFIGURED[/green]", "Daily TRaSH sync (cron)")
@@ -263,34 +264,34 @@ def run_verification(
     )
     if "sabnzbd" in state.apps:
         console.print(
-            f"  • Open SABnzbd ([cyan]http://{primary_ip}:8080[/cyan]) to add your Usenet provider (if skipped)."
+            f"  • Open SABnzbd ([cyan]{app_url(state, 'sabnzbd', primary_ip)}[/cyan]) to add your Usenet provider (if skipped)."
         )
     if "qbittorrent" in state.apps:
         if state.vpn.routes_app("qbittorrent"):
             console.print(
-                f"  • qBittorrent is running on [cyan]http://{primary_ip}:8081[/cyan] "
+                f"  • qBittorrent is running on [cyan]{app_url(state, 'qbittorrent', primary_ip)}[/cyan] "
                 "behind the [bold]Gluetun VPN kill-switch[/bold] (verify torrent IP anytime at https://ipleak.net)."
             )
         else:
             console.print(
-                f"  • qBittorrent is running on [cyan]http://{primary_ip}:8081[/cyan] "
+                f"  • qBittorrent is running on [cyan]{app_url(state, 'qbittorrent', primary_ip)}[/cyan] "
                 "(separate from SABnzbd :8080; Auto TMM & hardlinks ready)."
             )
     if "homepage" in state.apps:
         console.print(
-            f"  • Open your [bold]Homepage[/bold] dashboard at [cyan]http://{primary_ip}:3000[/cyan] "
+            f"  • Open your [bold]Homepage[/bold] dashboard at [cyan]{app_url(state, 'homepage', primary_ip)}[/cyan] "
             "for live *arr queues, library counts, VPN & system stats! Sign in as "
             f"[bold]{state.homepage_username}[/bold] (the dashboard login, separate from the "
             "apps' admin login)."
         )
     if "seerr" in state.apps:
         console.print(
-            f"  • Open [bold]Seerr[/bold] ([cyan]http://{primary_ip}:5055[/cyan]) and sign in with Jellyfin "
+            f"  • Open [bold]Seerr[/bold] ([cyan]{app_url(state, 'seerr', primary_ip)}[/cyan]) and sign in with Jellyfin "
             "(server URL: [bold]http://jellyfin:8096[/bold]) to enable movie/TV requests."
         )
     if "prowlarr" in state.apps:
         console.print(
-            f"  • Open Prowlarr ([cyan]http://{primary_ip}:9696[/cyan]) and add your indexers — "
+            f"  • Open Prowlarr ([cyan]{app_url(state, 'prowlarr', primary_ip)}[/cyan]) and add your indexers — "
             "they will automatically sync to Radarr/Sonarr/Lidarr!"
         )
     console.print(
