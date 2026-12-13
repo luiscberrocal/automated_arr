@@ -52,7 +52,7 @@ branch = true
 show_missing = true
 skip_empty = true
 precision = 2
-fail_under = 92.6
+fail_under = 96.5
 
 [tool.ruff]
 line-length = 100

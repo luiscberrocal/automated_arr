@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from arr_installer.docker.registry import APP_REGISTRY
 from arr_installer.models import NasConfig, StackState, StorageConfig, VpnConfig
+from arr_installer.parsing import has_parent_segment
 from arr_installer.state import diff_states, load_state, save_state
 from hypothesis import given
 from hypothesis import strategies as st
@@ -31,6 +32,8 @@ _text = st.text(alphabet=st.characters(codec="utf-8", exclude_categories=("Cs",)
 _path_segment = st.text(alphabet="abcdefghijklmnopqrstuvwxyz0123456789_-", min_size=1, max_size=8)
 _abs_path = st.lists(_path_segment, min_size=1, max_size=4).map(lambda p: "/" + "/".join(p))
 _app_ids = sorted(a for a in APP_REGISTRY if a != "jellyseerr")
+# NasConfig rejects subfolders that climb out of the mount point
+_subfolder = _text.filter(lambda s: not has_parent_segment(s))
 
 nas_configs = st.builds(
     NasConfig,
@@ -38,7 +41,7 @@ nas_configs = st.builds(
     host=_text,
     share_path=_text,
     mount_point=_abs_path,
-    subfolder=_text,
+    subfolder=_subfolder,
     smb_username=_text,
     smb_guest=st.booleans(),
 )

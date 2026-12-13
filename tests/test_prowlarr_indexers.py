@@ -199,3 +199,221 @@ def test_main_reads_api_key_from_stack_dir(tmp_path: Any, monkeypatch: pytest.Mo
 
 def test_main_reports_missing_config(tmp_path: Any) -> None:
     assert pi.main(["--stack-dir", str(tmp_path)]) == 1
+
+
+# ---------------------------------------------------------------- helpers and edge cases
+
+
+def test_category_groups_skip_malformed_ids() -> None:
+    schema = {
+        "capabilities": {
+            "categories": [{"id": "abc"}, {"id": None}, {"id": 2010, "subCategories": None}]
+        }
+    }
+    assert pi._category_groups(schema) == {2000}
+    assert pi._category_groups({}) == set()
+
+
+def test_choice_label_truncates_long_error_messages() -> None:
+    cand = pi.IndexerCandidate("X", "x", {}, test_ok=False, test_message="word\n" * 40)
+    label = pi.choice_label(cand, width=3)
+    prefix = "✗ X    "  # name padded to width 3, then two spaces
+    assert label.startswith(prefix) and label.endswith("…")
+    assert len(label) == len(prefix) + 70
+    assert "\n" not in label
+
+
+def _candidate(name: str = "Alpha", **kwargs: Any) -> pi.IndexerCandidate:
+    return pi.IndexerCandidate(name, name.lower(), {"name": name}, **kwargs)
+
+
+def _api_from(handler: Any) -> ArrApiClient:
+    return ArrApiClient(
+        "http://p",
+        "k",
+        api_version="v1",
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (httpx.ReadTimeout("slow"), "timed out"),
+        (httpx.ConnectError("refused"), "refused"),
+        (httpx.ConnectError(""), "ConnectError"),
+    ],
+)
+def test_check_indexer_records_transport_failures(error: Exception, message: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise error
+
+    cand = _candidate()
+    pi.check_indexer(_api_from(handler), cand)
+    assert cand.test_ok is False and cand.test_message == message
+
+
+def test_check_candidates_skips_when_everything_is_added() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("no test expected")
+
+    pi.check_candidates(_api_from(handler), [_candidate(existing_id=1)], Console(quiet=True))
+
+
+# ---------------------------------------------------------------- apply_selection
+
+
+class Recorder:
+    """Answers writes from a {(method, target): status | exception} table (default 200)."""
+
+    def __init__(self, replies: dict[tuple[str, str], int | Exception]) -> None:
+        self.replies = replies
+        self.calls: list[tuple[str, str]] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path.removeprefix("/api/v1/")
+        query = request.url.query.decode()
+        target = f"{path}?{query}" if query else path
+        self.calls.append((request.method, target))
+        reply = self.replies.get((request.method, target), 200)
+        if isinstance(reply, Exception):
+            raise reply
+        return httpx.Response(reply, json=[{"errorMessage": f"status {reply}"}])
+
+
+def _apply(
+    recorder: Recorder, candidates: list[pi.IndexerCandidate], selected: set[str]
+) -> tuple[list[str], list[str], str]:
+    console = Console(record=True, width=200)
+    added, removed = pi.apply_selection(
+        _api_from(recorder), candidates, selected, console, confirm=lambda _m: True
+    )
+    return added, removed, console.export_text()
+
+
+def test_passed_test_but_rejected_save_retries_with_force_save() -> None:
+    rec = Recorder({("POST", "indexer"): 400})
+    added, _, _ = _apply(rec, [_candidate(test_ok=True)], {"alpha"})
+    assert added == ["Alpha"]
+    assert rec.calls == [("POST", "indexer"), ("POST", "indexer?forceSave=true")]
+
+
+@pytest.mark.parametrize(
+    ("replies", "test_ok", "expected"),
+    [
+        # Server error on a plain save is not retried
+        ({("POST", "indexer"): 500}, True, "status 500"),
+        # A failed test goes straight to forceSave; its rejection is reported
+        ({("POST", "indexer?forceSave=true"): 400}, False, "status 400"),
+        # Network failure
+        ({("POST", "indexer"): httpx.ConnectError("refused")}, True, "refused"),
+    ],
+)
+def test_add_failures_are_reported_and_skipped(
+    replies: dict[tuple[str, str], int | Exception], test_ok: bool, expected: str
+) -> None:
+    rec = Recorder(replies)
+    added, _, out = _apply(rec, [_candidate(test_ok=test_ok)], {"alpha"})
+    assert added == []
+    assert f"Could not add Alpha: {expected}" in out
+
+
+def test_removal_failure_is_reported_and_others_still_removed() -> None:
+    rec = Recorder({("DELETE", "indexer/1"): 500})
+    cands = [_candidate("Alpha", existing_id=1), _candidate("Bravo", existing_id=2)]
+    _, removed, out = _apply(rec, cands, set())
+    assert removed == ["Bravo"]
+    assert "Could not remove Alpha" in out
+
+
+# ---------------------------------------------------------------- setup_indexers outcomes
+
+
+def test_no_matching_indexers_exits_cleanly() -> None:
+    fake = FakeProwlarr(schemas=[_schema("Private", privacy="private")], existing=[])
+    console = Console(record=True, width=200)
+    assert pi.setup_indexers(_api(fake), console, checkbox=lambda _m, _c: []) == 0
+    assert "No public en-US torrent indexers" in console.export_text()
+
+
+def test_keeping_the_defaults_reports_no_changes(fake: FakeProwlarr) -> None:
+    console = Console(record=True, width=200)
+    code = pi.setup_indexers(_api(fake), console, checkbox=lambda _m, _c: ["charlie"])
+    assert code == 0
+    assert "No changes." in console.export_text()
+    assert fake.posts("command") == []
+
+
+def test_failed_app_sync_is_only_a_warning() -> None:
+    class SyncFails(FakeProwlarr):
+        def __call__(self, request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/command"):
+                return httpx.Response(500)
+            return super().__call__(request)
+
+    fake = SyncFails(schemas=[_schema("Alpha")], existing=[])
+    console = Console(record=True, width=200)
+    code = pi.setup_indexers(_api(fake), console, checkbox=lambda _m, _c: ["alpha"])
+    assert code == 0
+    out = console.export_text()
+    assert "Could not trigger the app sync" in out
+    assert "Added: Alpha" in out
+
+
+# ---------------------------------------------------------------- main
+
+
+def _fake_setup(result: int | BaseException) -> Any:
+    def setup(api: ArrApiClient, console: Console, **kwargs: Any) -> int:
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+    return setup
+
+
+def test_main_with_explicit_api_key_skips_the_stack_dir(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pi, "resolve_stack_dir", lambda: pytest.fail("stack dir was read"))
+    monkeypatch.setattr(pi, "setup_indexers", _fake_setup(0))
+    assert pi.main(["--api-key", "k"]) == 0
+
+
+def test_main_without_stack_dir_uses_the_installed_one(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    xml = tmp_path / "config" / "prowlarr" / "config.xml"
+    xml.parent.mkdir(parents=True)
+    xml.write_text("<Config><ApiKey>k</ApiKey></Config>", encoding="utf-8")
+    monkeypatch.setattr(pi, "resolve_stack_dir", lambda: tmp_path)
+    monkeypatch.setattr(pi, "setup_indexers", _fake_setup(0))
+    assert pi.main([]) == 0
+
+
+def test_main_asks_for_sudo_on_permission_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def denied() -> Any:
+        raise PermissionError("Permission denied: '/opt/arr-stack'")
+
+    monkeypatch.setattr(pi, "resolve_stack_dir", denied)
+    assert pi.main([]) == 1
+    assert "Run it with sudo" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "message"),
+    [
+        (KeyboardInterrupt(), 130, "Cancelled by user"),
+        (httpx.ConnectError("refused"), 1, "Prowlarr at http://127.0.0.1:9696 failed"),
+    ],
+)
+def test_main_handles_interrupts_and_http_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: BaseException,
+    code: int,
+    message: str,
+) -> None:
+    monkeypatch.setattr(pi, "setup_indexers", _fake_setup(error))
+    assert pi.main(["--api-key", "k"]) == code
+    assert message in capsys.readouterr().out
