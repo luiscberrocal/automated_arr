@@ -17,6 +17,7 @@ from arr_installer.constants import (
     DEFAULT_NAS_MOUNT_POINT,
     GLUETUN_ENV_FILE,
     RECYCLARR_PRESETS,
+    VPN_ROUTABLE_APPS,
 )
 from arr_installer.docker.registry import APP_ORDER, APP_REGISTRY
 from arr_installer.docker.vpn import (
@@ -111,7 +112,8 @@ def _prompt_vpn_mode(existing: StackState | None) -> bool:
             "Choose your installation mode:",
             choices=[
                 Choice(
-                    "Standard *arr Stack (No VPN — classic setup)",
+                    "Standard *arr Stack (No VPN — for testing or Usenet-only; "
+                    "torrents & indexers see your home IP)",
                     value="standard",
                 ),
                 Choice(
@@ -181,20 +183,23 @@ def _prompt_vpn_config(
     )
 
     # Which apps to route through Gluetun
-    routable = [a for a in ("qbittorrent", "prowlarr") if a in apps]
+    routable = [a for a in VPN_ROUTABLE_APPS if a in apps]
     if len(routable) == 2:
-        default_route = "both" if ("prowlarr" in prev.routed_apps) else "qbittorrent"
+        # Route both unless an earlier VPN install deliberately left Prowlarr out.
+        kept_prowlarr_out = prev.enabled and "prowlarr" not in prev.routed_apps
+        default_route = "qbittorrent" if kept_prowlarr_out else "both"
         route_choice = _ask(
             questionary.select(
                 "Which apps should route their traffic through the Gluetun VPN tunnel?",
                 choices=[
                     Choice(
-                        "qBittorrent only (Recommended — fastest & standard TRaSH setup)",
-                        value="qbittorrent",
+                        "qBittorrent + Prowlarr (Recommended — tracker sites never see "
+                        "your home IP)",
+                        value="both",
                     ),
                     Choice(
-                        "qBittorrent + Prowlarr (also hides indexer lookups / bypasses ISP blocks)",
-                        value="both",
+                        "qBittorrent only (indexer searches & .torrent downloads use your home IP)",
+                        value="qbittorrent",
                     ),
                 ],
                 default=default_route,
@@ -823,6 +828,69 @@ def _prompt_storage(
     )
 
 
+def _prompt_apps_leaving_vpn(
+    apps_leaving_vpn: list[str],
+    existing: StackState,
+    secrets: RuntimeSecrets,
+    console: Console,
+) -> bool:
+    """Warn that apps are leaving the VPN; return True to stop all torrents first.
+
+    Raises KeyboardInterrupt when the user cancels to keep the VPN.
+    """
+    lines = ["[bold yellow]These apps will stop using the VPN:[/bold yellow]"]
+    if "qbittorrent" in apps_leaving_vpn:
+        lines.append(
+            "• [bold]qBittorrent[/bold]: every active or seeding torrent resumes on restart "
+            "and announces your [bold]home IP[/bold] to trackers and peers."
+        )
+    if "prowlarr" in apps_leaving_vpn:
+        lines.append(
+            "• [bold]Prowlarr[/bold] (and FlareSolverr): indexer searches and .torrent "
+            "downloads will come from your [bold]home IP[/bold]."
+        )
+    console.print(Panel.fit("\n".join(lines), border_style="yellow"))
+
+    if "qbittorrent" not in apps_leaving_vpn:
+        if not _ask(questionary.confirm("Continue without the VPN?", default=True, style=_STYLE)):
+            raise KeyboardInterrupt("Kept the VPN; nothing was changed.")
+        return False
+
+    action = _ask(
+        questionary.select(
+            "What should happen to your torrents before qBittorrent leaves the VPN?",
+            choices=[
+                Choice(
+                    "Stop all torrents first (Recommended — they stay stopped until you "
+                    "resume them in qBittorrent)",
+                    value="stop",
+                ),
+                Choice(
+                    "Keep them running (fine for a test install with nothing sensitive)",
+                    value="keep",
+                ),
+                Choice("Cancel — keep the VPN and change nothing", value="cancel"),
+            ],
+            default="stop",
+            style=_STYLE,
+        )
+    )
+    if action == "cancel":
+        raise KeyboardInterrupt("Kept the VPN; nothing was changed.")
+    if action == "keep":
+        return False
+    # The password set earlier in this run is not active yet, so ask for the current one.
+    secrets.qbittorrent_current_password = _ask(
+        questionary.password(
+            f"Current qBittorrent Web UI password for '{existing.admin_username}' "
+            "(needed to stop the torrents):",
+            validate=lambda v: True if v else "Password cannot be empty",
+            style=_STYLE,
+        )
+    )
+    return True
+
+
 def _render_summary(
     result: WizardResult,
     sys_info: SystemInfo,
@@ -852,6 +920,16 @@ def _render_summary(
         )
     else:
         table.add_row("VPN Kill-Switch (Gluetun)", "Disabled (Standard mode)")
+    if diff.apps_leaving_vpn:
+        leaving = ", ".join(APP_REGISTRY[a].name for a in diff.apps_leaving_vpn)
+        table.add_row("Leaving the VPN", f"[yellow]{leaving} (home IP from now on)[/yellow]")
+    if "qbittorrent" in diff.apps_leaving_vpn:
+        table.add_row(
+            "Torrents",
+            "[green]Stopped before the switch[/green]"
+            if result.stop_torrents_before_vpn_off
+            else "[yellow]Kept running (will resume on your home IP)[/yellow]",
+        )
     if diff.added_apps and not diff.is_first_install:
         table.add_row("Apps to Add", f"[green]{', '.join(diff.added_apps)}[/green]")
     if diff.removed_apps:
@@ -1268,7 +1346,12 @@ def run_wizard(
                 )
             )
 
-    # 8. Confirm handling of removed apps
+    # 8. Apps leaving the VPN: warn, and offer to stop torrents so none resume on the home IP
+    stop_torrents = False
+    if existing is not None and diff.apps_leaving_vpn:
+        stop_torrents = _prompt_apps_leaving_vpn(diff.apps_leaving_vpn, existing, secrets, console)
+
+    # 9. Confirm handling of removed apps
     purge_removed = False
     if diff.removed_apps:
         purge_removed = _ask(
@@ -1286,6 +1369,7 @@ def run_wizard(
         diff=diff,
         migration_action=migration_action,
         purge_removed_configs=purge_removed,
+        stop_torrents_before_vpn_off=stop_torrents,
     )
 
     _render_summary(result, sys_info, console)

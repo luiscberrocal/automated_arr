@@ -114,7 +114,17 @@ It refuses a directory that has neither `state.json` nor `docker-compose.yml`. A
 
 ## Gluetun VPN Setup & Getting Provider Credentials
 
-When you select **VPN-Protected `*arr` Stack with Gluetun kill-switch** at the start of `sudo ./install.sh`, routed containers (qBittorrent by default, and optionally Prowlarr) share Gluetun's network namespace. If the VPN drops, Gluetun's built-in firewall blocks all traffic automatically.
+When you select **VPN-Protected `*arr` Stack with Gluetun kill-switch** at the start of `sudo ./install.sh`, routed containers share Gluetun's network namespace. If the VPN drops, Gluetun's built-in firewall blocks all traffic automatically.
+
+By default both **qBittorrent and Prowlarr** are routed (FlareSolverr follows Prowlarr). Prowlarr runs every indexer search, RSS poll and `.torrent` download that Radarr, Sonarr and Lidarr ask for, so routing only qBittorrent would still show your home IP to every tracker site. You can still pick "qBittorrent only" in the wizard; a later re-run keeps that choice.
+
+**Standard mode (no VPN)** stays available, for example for a test install or a Usenet-only stack. Turning the VPN off on an existing install, or taking qBittorrent or Prowlarr off the VPN, shows a warning first. For qBittorrent you then choose between:
+
+- **Stop all torrents first** (recommended): the installer asks for qBittorrent's current Web UI password and stops every torrent while qBittorrent is still behind the VPN. They stay stopped until you resume them. If they can't be stopped, nothing is changed.
+- **Keep them running**: fine for a test install. Active and seeding torrents resume from your home IP.
+- **Cancel**: keep the VPN and change nothing.
+
+With `--config`, torrents are stopped too unless the file sets `"stop_torrents_before_vpn_off": false`. Give the current password as `secrets.qbittorrent_current_password`, or the installer tries `secrets.admin_password`. If the file leaves out `vpn.routed_apps`, both apps are routed.
 
 > **Important:** In Gluetun mode, qBittorrent's WebUI stays on `:8081` (published via Gluetun), host torrent port `6881` is closed, and Radarr/Sonarr/Lidarr are automatically configured to reach qBittorrent at `gluetun:8081`. Credentials are saved root-only (`0600`) in `<stack directory>/secrets/.gluetun.env`; a file left in `/etc/arr-stack/.gluetun.env` by an older installer is moved there on the next run.
 

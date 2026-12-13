@@ -317,6 +317,10 @@ class RuntimeSecrets(Schema):
     vpn_custom_openvpn_src: str = Field(
         default="", description="Source .ovpn file to copy into the Gluetun config folder."
     )
+    # qBittorrent's password as it is now, to stop torrents before they leave the VPN
+    qbittorrent_current_password: str = _secret(
+        "qBittorrent Web UI password currently in effect; empty falls back to admin_password."
+    )
 
     @property
     def has_vpn_secrets(self) -> bool:
@@ -428,6 +432,11 @@ class StateDiff(Schema):
         default=False, description="Recyclarr quality preset changed."
     )
     vpn_changed: bool = Field(default=False, description="Any VPN setting changed.")
+    apps_leaving_vpn: list[str] = Field(
+        default_factory=list,
+        description="Installed apps routed through Gluetun before this run but not after it: "
+        "from now on they connect from the host's own IP.",
+    )
 
     @property
     def needs_stack_stop_before_storage(self) -> bool:
@@ -624,4 +633,9 @@ class WizardResult(Schema):
     )
     purge_removed_configs: bool = Field(
         default=False, description="Delete config folders of apps being removed."
+    )
+    stop_torrents_before_vpn_off: bool = Field(
+        default=False,
+        description="Stop every torrent before qBittorrent leaves the VPN, so none of them "
+        "resume from the host's own IP.",
     )

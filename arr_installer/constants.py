@@ -34,6 +34,10 @@ SNAP_DOCKER_MOUNT_DROPIN = SNAP_DOCKER_DROPIN_DIR / "arr-mounts.conf"
 
 DOCKER_NETWORK = "arr_net"
 
+# Apps the wizard can route through Gluetun, in the order it lists them.
+# FlareSolverr is not here: it follows Prowlarr.
+VPN_ROUTABLE_APPS = ("qbittorrent", "prowlarr")
+
 # TRaSH Guides recommended sub-directories under the unified /data root
 TRASH_SUBDIRS = [
     "usenet/incomplete",

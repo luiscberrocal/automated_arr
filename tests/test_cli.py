@@ -99,6 +99,7 @@ def deps(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace:
         "save_state",
         "write_stack_dir_pointer",
         "run_verification",
+        "stop_all_torrents",
     ]
     rec = SimpleNamespace(log=log, tmp=tmp_path)
     for name in names:
@@ -248,6 +249,43 @@ def test_vpn_change_on_reinstall_stops_stack(deps: SimpleNamespace) -> None:
     assert "compose_down" in deps.log
     assert "configure_qbittorrent" not in deps.log, "existing qBittorrent is preserved"
     assert deps.write_gluetun_env_file.calls[0][0][0] == {"WIREGUARD_PRIVATE_KEY": "k"}
+
+
+def _leaving_vpn(**kwargs: Any) -> tuple[WizardResult, StackState]:
+    existing = StackStateFactory(
+        apps=["qbittorrent"], vpn=VpnConfigFactory(wireguard=True), admin_username="boss"
+    )
+    state = StackStateFactory(apps=["qbittorrent"], admin_username="boss")
+    return _result(state, existing, **kwargs), existing
+
+
+def test_leaving_vpn_stops_torrents_before_stack_goes_down(deps: SimpleNamespace) -> None:
+    secrets = RuntimeSecretsFactory(qbittorrent_current_password="old", admin_password="new")
+    result, existing = _leaving_vpn(secrets=secrets, stop_torrents_before_vpn_off=True)
+    cli.execute_deployment(result, existing, SYS_INFO, QUIET)
+    assert deps.log.index("stop_all_torrents") < deps.log.index("compose_down")
+    assert deps.stop_all_torrents.calls[0][0] == ("boss", ["old", "new"])
+
+
+def test_leaving_vpn_aborts_when_torrents_cannot_be_stopped(deps: SimpleNamespace) -> None:
+    deps.stop_all_torrents.returns = RuntimeError("Could not log in")
+    result, existing = _leaving_vpn(stop_torrents_before_vpn_off=True)
+    with pytest.raises(RuntimeError, match="still behind the VPN"):
+        cli.execute_deployment(result, existing, SYS_INFO, QUIET)
+    assert "compose_down" not in deps.log and "compose_up" not in deps.log
+
+
+def test_leaving_vpn_with_torrents_kept_running(deps: SimpleNamespace) -> None:
+    result, existing = _leaving_vpn(stop_torrents_before_vpn_off=False)
+    cli.execute_deployment(result, existing, SYS_INFO, QUIET)
+    assert "stop_all_torrents" not in deps.log
+    assert "compose_up" in deps.log
+
+
+def test_leaving_vpn_dry_run_does_not_stop_torrents(deps: SimpleNamespace) -> None:
+    result, existing = _leaving_vpn(stop_torrents_before_vpn_off=True)
+    cli.execute_deployment(result, existing, SYS_INFO, QUIET, dry_run=True)
+    assert "stop_all_torrents" not in deps.log
 
 
 def test_vpn_routing_changes_internal_hosts(deps: SimpleNamespace) -> None:
@@ -462,6 +500,33 @@ def test_non_interactive_vpn_outbound_subnet(
 ) -> None:
     result = cli._load_non_interactive(_write_config(tmp_path, {"vpn": vpn}), None, SYS_INFO)
     assert result.state.vpn.outbound_subnets == expected
+
+
+@pytest.mark.parametrize(
+    ("apps", "vpn", "expected"),
+    [
+        (["qbittorrent", "prowlarr"], {"enabled": True}, ["qbittorrent", "prowlarr"]),
+        (["qbittorrent"], {"enabled": True}, ["qbittorrent"]),
+        (
+            ["qbittorrent", "prowlarr"],
+            {"enabled": True, "routed_apps": ["qbittorrent"]},
+            ["qbittorrent"],
+        ),
+    ],
+)
+def test_non_interactive_vpn_routes_prowlarr_by_default(
+    tmp_path: Path, apps: list[str], vpn: dict[str, Any], expected: list[str]
+) -> None:
+    path = _write_config(tmp_path, {"apps": apps, "vpn": vpn})
+    result = cli._load_non_interactive(path, None, SYS_INFO)
+    assert result.state.vpn.routed_apps == expected
+
+
+def test_non_interactive_stops_torrents_unless_told_not_to(tmp_path: Path) -> None:
+    result = cli._load_non_interactive(_write_config(tmp_path, {}), None, SYS_INFO)
+    assert result.stop_torrents_before_vpn_off is True
+    path = _write_config(tmp_path, {"stop_torrents_before_vpn_off": False})
+    assert cli._load_non_interactive(path, None, SYS_INFO).stop_torrents_before_vpn_off is False
 
 
 # ---------- main

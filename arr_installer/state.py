@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from arr_installer.constants import STATE_FILE
+from arr_installer.constants import STATE_FILE, VPN_ROUTABLE_APPS
 from arr_installer.models import StackState, StateDiff
 
 
@@ -59,6 +59,14 @@ def diff_states(old: StackState | None, new: StackState) -> StateDiff:
     )
     recyclarr_preset_changed = old.recyclarr_preset != new.recyclarr_preset
     vpn_changed = old.vpn != new.vpn
+    apps_leaving_vpn = [
+        app
+        for app in VPN_ROUTABLE_APPS
+        if app in old.apps
+        and app in new.apps
+        and old.vpn.routes_app(app)
+        and not new.vpn.routes_app(app)
+    ]
 
     return StateDiff(
         is_first_install=False,
@@ -71,4 +79,5 @@ def diff_states(old: StackState | None, new: StackState) -> StateDiff:
         incomplete_mode_changed=incomplete_mode_changed,
         recyclarr_preset_changed=recyclarr_preset_changed,
         vpn_changed=vpn_changed,
+        apps_leaving_vpn=apps_leaving_vpn,
     )

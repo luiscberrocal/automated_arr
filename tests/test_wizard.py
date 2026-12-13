@@ -486,7 +486,8 @@ def test_vpn_mode_preselects_qbittorrent(script: Script) -> None:
     assert "qbittorrent" in result.state.apps
     assert vpn.enabled and vpn.provider == "protonvpn" and vpn.vpn_type == "wireguard"
     assert vpn.port_forwarding is True and vpn.free_only is False
-    assert vpn.routed_apps == ["qbittorrent"]  # recommended default even with Prowlarr
+    # Prowlarr is routed by default so tracker sites never see the home IP
+    assert vpn.routed_apps == ["qbittorrent", "prowlarr"]
     assert result.secrets.vpn_wireguard_private_key == "wgkey"
     out = console.export_text()
     assert "protonvpn (WIREGUARD, location=Auto, Port Forwarding=ON)" in out
@@ -786,3 +787,98 @@ def test_summary_jellyfin_hw_disabled_without_gpu() -> None:
         WizardResult(state=state, secrets=RuntimeSecrets(), diff=diff_states(None, state))
     )
     assert "Jellyfin HW Transcoding" in out and "Disabled" in out
+
+
+# ---------- VPN routing default and leaving the VPN
+
+
+def test_vpn_rerun_keeps_deliberate_qbittorrent_only_routing(
+    script: Script, gluetun_env: Path
+) -> None:
+    gluetun_env.write_text("WIREGUARD_PRIVATE_KEY=old\n")
+    existing = StackStateFactory(
+        apps=["qbittorrent", "prowlarr"],
+        vpn=VpnConfigFactory(wireguard=True, routed_apps=["qbittorrent"]),
+    )
+    script.answer("Set or update the unified Web UI", False)
+    result = run_wizard(SystemInfoFactory(), existing, _console())
+    select = next(p for p in script.asked if "Which apps should route" in p.message)
+    assert select.kwargs["default"] == "qbittorrent"
+    assert result.state.vpn.routed_apps == ["qbittorrent"]
+    assert result.diff.apps_leaving_vpn == []
+
+
+def test_vpn_enabled_on_rerun_routes_prowlarr_by_default(script: Script) -> None:
+    existing = StackStateFactory(
+        apps=["qbittorrent", "prowlarr"], vpn=VpnConfigFactory(enabled=False)
+    )
+    script.answer("Choose your installation mode", "vpn")
+    script.answer("Set or update the unified Web UI", False)
+    script.answer("WireGuard Private Key", "k")
+    result = run_wizard(SystemInfoFactory(), existing, _console())
+    assert result.state.vpn.routed_apps == ["qbittorrent", "prowlarr"]
+
+
+def _vpn_install(*routed: str) -> StackState:
+    return StackStateFactory(
+        apps=["qbittorrent", "prowlarr"],
+        vpn=VpnConfigFactory(wireguard=True, routed_apps=list(routed)),
+    )
+
+
+def test_turning_vpn_off_stops_torrents_by_default(script: Script) -> None:
+    existing = _vpn_install("qbittorrent", "prowlarr")
+    script.answer("Choose your installation mode", "standard")
+    script.answer("Set or update the unified Web UI", False)
+    script.answer("Current qBittorrent Web UI password", "oldpw")
+    console = _console()
+    result = run_wizard(SystemInfoFactory(), existing, console)
+    assert result.diff.apps_leaving_vpn == ["qbittorrent", "prowlarr"]
+    assert result.stop_torrents_before_vpn_off is True
+    assert result.secrets.qbittorrent_current_password == "oldpw"
+    out = console.export_text()
+    assert "These apps will stop using the VPN" in out
+    assert "Stopped before the switch" in out
+
+
+def test_turning_vpn_off_can_keep_torrents_running_for_testing(script: Script) -> None:
+    existing = _vpn_install("qbittorrent")
+    script.answer("Choose your installation mode", "standard")
+    script.answer("Set or update the unified Web UI", False)
+    script.answer("What should happen to your torrents", "keep")
+    console = _console()
+    result = run_wizard(SystemInfoFactory(), existing, console)
+    assert result.state.vpn.enabled is False
+    assert result.stop_torrents_before_vpn_off is False
+    assert not script.was_asked("Current qBittorrent Web UI password")
+    assert "Kept running (will resume on your home IP)" in console.export_text()
+
+
+def test_turning_vpn_off_can_be_cancelled(script: Script) -> None:
+    existing = _vpn_install("qbittorrent")
+    script.answer("Choose your installation mode", "standard")
+    script.answer("Set or update the unified Web UI", False)
+    script.answer("What should happen to your torrents", "cancel")
+    with pytest.raises(KeyboardInterrupt):
+        run_wizard(SystemInfoFactory(), existing, _console())
+
+
+def test_only_prowlarr_leaving_vpn_asks_to_continue(script: Script, gluetun_env: Path) -> None:
+    gluetun_env.write_text("WIREGUARD_PRIVATE_KEY=old\n")
+    existing = _vpn_install("qbittorrent", "prowlarr")
+    script.answer("Set or update the unified Web UI", False)
+    script.answer("Which apps should route", "qbittorrent")
+    result = run_wizard(SystemInfoFactory(), existing, _console())
+    assert result.diff.apps_leaving_vpn == ["prowlarr"]
+    assert script.was_asked("Continue without the VPN?")
+    assert not script.was_asked("What should happen to your torrents")
+    assert result.stop_torrents_before_vpn_off is False
+
+
+def test_fresh_standard_install_has_no_vpn_warning(script: Script, tmp_path: Path) -> None:
+    script.answer("Choose your installation mode", "standard")
+    script.answer("Select the programs", ["qbittorrent"])
+    _with_password(script).answer("local folder path", str(tmp_path / "media"))
+    result = run_wizard(SystemInfoFactory(), None, _console())
+    assert result.state.vpn.enabled is False
+    assert not script.was_asked("What should happen to your torrents")

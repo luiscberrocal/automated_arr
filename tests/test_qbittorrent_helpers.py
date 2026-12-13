@@ -9,6 +9,7 @@ import re
 import subprocess
 from pathlib import Path
 
+import httpx
 import pytest
 from arr_installer.configurators import qbittorrent as qbt
 from arr_installer.configurators.qbittorrent import (
@@ -241,3 +242,51 @@ def test_reset_credentials_start_failure_propagates(
             console=Console(quiet=True),
         )
     assert os.path.exists(conf)
+
+
+# ---------- stop_all_torrents
+
+
+def _qbt_client(*, login_ok: set[str], has_stop: bool = True) -> tuple[httpx.Client, list[str]]:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/auth/login"):
+            form = dict(x.split("=", 1) for x in request.content.decode().split("&"))
+            seen.append(f"login:{form['password']}")
+            return httpx.Response(200, text="Ok." if form["password"] in login_ok else "Fails.")
+        seen.append(path)
+        if path.endswith("/torrents/stop") and not has_stop:
+            return httpx.Response(404)
+        assert request.content == b"hashes=all"
+        return httpx.Response(200)
+
+    return httpx.Client(transport=httpx.MockTransport(handler)), seen
+
+
+def test_stop_all_torrents_tries_passwords_in_order() -> None:
+    client, seen = _qbt_client(login_ok={"old"})
+    qbt.stop_all_torrents("admin", ["", "new", "old", "old"], client=client)
+    assert seen == ["login:new", "login:old", "/api/v2/torrents/stop"]
+
+
+def test_stop_all_torrents_falls_back_to_pause_on_qbittorrent_4() -> None:
+    client, seen = _qbt_client(login_ok={"pw"}, has_stop=False)
+    qbt.stop_all_torrents("admin", ["pw"], client=client)
+    assert seen[-2:] == ["/api/v2/torrents/stop", "/api/v2/torrents/pause"]
+
+
+def test_stop_all_torrents_raises_when_login_fails() -> None:
+    client, _ = _qbt_client(login_ok=set())
+    with pytest.raises(RuntimeError, match="Could not log in"):
+        qbt.stop_all_torrents("admin", ["wrong"], client=client)
+
+
+def test_stop_all_torrents_raises_when_unreachable() -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    client = httpx.Client(transport=httpx.MockTransport(refuse))
+    with pytest.raises(RuntimeError, match="Could not reach qBittorrent"):
+        qbt.stop_all_torrents("admin", ["pw"], client=client)
