@@ -32,6 +32,7 @@ dev = [
 
 [project.scripts]
 arr-installer = "arr_installer.entry:main"
+arr-prowlarr-indexers = "arr_installer.configurators.prowlarr_indexers:main"
 
 [tool.setuptools.packages.find]
 include = ["arr_installer*"]

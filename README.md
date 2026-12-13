@@ -84,6 +84,22 @@ sudo ./install.sh --stack-dir /home/<you>/arr-stack
   ```
   The directory can be absolute or relative; a relative path is taken from the directory you run the installer in (for example `--stack-dir ../arr-stack`) and is recorded as an absolute path. A leading `~` is refused, because under `sudo` it would point to root's home. `--stack-dir` wins over `ARR_STACK_DIR`. After a successful install the directory is recorded in `/etc/arr-stack/stack_dir`, so later runs of `sudo ./install.sh` reuse it without the flag. Changing it later starts a fresh stack in the new directory: stop the old one first (`docker compose down` in the old directory), or move the directory and pass the new path.
 
+## Post-Install: Pick Public Torrent Indexers in Prowlarr
+
+After the stack is running, this command lists every Prowlarr indexer that is a **public torrent** tracker in **en-US** carrying both **Movies and TV** categories. It tests the connection of each one not yet added, then shows a checkbox list:
+
+- `✓` passed the test (pre-checked), `✗` failed with the reason (unchecked; tick it to add it anyway with `forceSave`), `•` already in Prowlarr (pre-checked, not re-tested; untick to remove it after a confirmation).
+- `space` toggles one, `a` toggles all, `i` inverts, `enter` applies. Prowlarr then syncs the result to Radarr, Sonarr and Lidarr.
+
+```bash
+just prowlarr-indexers                       # uses the recorded stack directory
+just prowlarr-indexers /data/arr-stack       # or name it
+# or directly:
+sudo /opt/arr-stack/.venv/bin/python -m arr_installer.configurators.prowlarr_indexers --stack-dir /opt/arr-stack
+```
+
+Options: `--language` (default `en-US`), `--workers` (indexers tested at once, default 8), `--url` (default `http://127.0.0.1:9696`), `--api-key` (default: read from `<stack>/config/prowlarr/config.xml`). Cloudflare-protected indexers are tagged `flaresolverr` when the installer set up FlareSolverr, so their tests go through it.
+
 ## Gluetun VPN Setup & Getting Provider Credentials
 
 When you select **VPN-Protected `*arr` Stack with Gluetun kill-switch** at the start of `sudo ./install.sh`, routed containers (qBittorrent by default, and optionally Prowlarr) share Gluetun's network namespace. If the VPN drops, Gluetun's built-in firewall blocks all traffic automatically.

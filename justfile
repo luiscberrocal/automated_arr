@@ -59,3 +59,14 @@ restart-stack stack_dir="":
     echo "Recreating arr-stack containers in $dir"
     sudo env -u COMPOSE_FILE docker compose --project-directory "$dir" -f "$dir/docker-compose.yml" up -d --force-recreate --remove-orphans
     sudo env -u COMPOSE_FILE docker compose --project-directory "$dir" -f "$dir/docker-compose.yml" ps
+
+# Test public en-US torrent indexers (Movies + TV) and pick which to add to Prowlarr (needs sudo)
+prowlarr-indexers stack_dir="" *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir="{{stack_dir}}"
+    if [ -z "$dir" ]; then dir="${ARR_STACK_DIR:-}"; fi
+    if [ -z "$dir" ]; then dir="$(sudo cat /etc/arr-stack/stack_dir 2>/dev/null || true)"; fi
+    if [ -z "$dir" ]; then dir="/opt/arr-stack"; fi
+    # python -m works on installs made before this command existed (editable install)
+    sudo "$dir/.venv/bin/python" -m arr_installer.configurators.prowlarr_indexers --stack-dir "$dir" {{args}}
