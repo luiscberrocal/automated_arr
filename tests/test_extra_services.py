@@ -10,13 +10,12 @@ from urllib.parse import parse_qs
 
 import httpx
 import yaml
-from rich.console import Console
-
 from arr_installer.configurators.bazarr import configure_bazarr
 from arr_installer.configurators.homepage import configure_homepage
 from arr_installer.configurators.prowlarr import configure_prowlarr
-from arr_installer.docker.compose import render_compose_yaml
+from arr_installer.docker.compose import flaresolverr_internal_url, render_compose_yaml
 from arr_installer.models import IndexerSpec, StackState, VpnConfig
+from rich.console import Console
 
 
 def test_compose_includes_extra_services() -> None:
@@ -45,12 +44,53 @@ def test_compose_includes_extra_services() -> None:
 
     assert "8191:8191" in services["flaresolverr"]["ports"]
 
-    assert "3000:3000" in services["homepage"]["ports"]
+    # Homepage is only reachable through its login proxy.
+    assert "ports" not in services["homepage"]
+    auth = services["homepage-auth"]
+    assert auth["image"].startswith("caddy:")
+    assert "3000:3000" in auth["ports"]
+    assert "${CONFIG_DIR}/homepage-auth/Caddyfile:/etc/caddy/Caddyfile:ro" in auth["volumes"]
     assert services["homepage"]["user"] == "${PUID}:${PGID}"
     assert "983" in services["homepage"]["group_add"]
     assert "HOMEPAGE_ALLOWED_HOSTS=*" in services["homepage"]["environment"]
     assert "/var/run/docker.sock:/var/run/docker.sock:ro" in services["homepage"]["volumes"]
     assert "${MEDIA_ROOT}:/data:ro" in services["homepage"]["volumes"]
+
+
+def test_flaresolverr_routed_through_gluetun_with_prowlarr() -> None:
+    state = StackState(
+        apps=["prowlarr", "flaresolverr"],
+        vpn=VpnConfig(
+            enabled=True,
+            provider="protonvpn",
+            vpn_type="wireguard",
+            routed_apps=["qbittorrent", "prowlarr"],
+        ),
+    )
+    services = yaml.safe_load(render_compose_yaml(state))["services"]
+
+    flare = services["flaresolverr"]
+    assert flare["network_mode"] == "service:gluetun"
+    assert "ports" not in flare
+    assert "networks" not in flare
+    assert flare["depends_on"]["gluetun"]["condition"] == "service_healthy"
+    assert "8191:8191" in services["gluetun"]["ports"]
+    assert flaresolverr_internal_url(state) == "http://localhost:8191"
+
+
+def test_flaresolverr_stays_on_bridge_when_prowlarr_not_routed() -> None:
+    state = StackState(
+        apps=["prowlarr", "flaresolverr", "qbittorrent"],
+        vpn=VpnConfig(
+            enabled=True, provider="protonvpn", vpn_type="wireguard", routed_apps=["qbittorrent"]
+        ),
+    )
+    services = yaml.safe_load(render_compose_yaml(state))["services"]
+
+    assert "network_mode" not in services["flaresolverr"]
+    assert "8191:8191" in services["flaresolverr"]["ports"]
+    assert "8191:8191" not in services["gluetun"]["ports"]
+    assert flaresolverr_internal_url(state) == "http://flaresolverr:8191"
 
 
 def test_bazarr_configurator(tmp_path: Path) -> None:
@@ -102,7 +142,11 @@ def test_prowlarr_links_flaresolverr_proxy(tmp_path: Path) -> None:
         body = json.loads(request.content.decode()) if request.content else None
         if request.method == "POST":
             posted.append((path, body))
-        if path.endswith("/applications") or path.endswith("/indexerproxy") or path.endswith("/tag"):
+        if (
+            path.endswith("/applications")
+            or path.endswith("/indexerproxy")
+            or path.endswith("/tag")
+        ):
             if request.method == "GET":
                 return httpx.Response(200, json=[])
             if path.endswith("/tag"):
@@ -211,7 +255,11 @@ def test_prowlarr_auto_tags_cloudflare_indexers_and_handles_400(tmp_path: Path) 
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         body = json.loads(request.content.decode()) if request.content else None
-        if path.endswith("/applications") or path.endswith("/indexerproxy") or path.endswith("/indexer"):
+        if (
+            path.endswith("/applications")
+            or path.endswith("/indexerproxy")
+            or path.endswith("/indexer")
+        ):
             if request.method == "GET":
                 return httpx.Response(200, json=[])
         if path.endswith("/tag"):
@@ -260,7 +308,9 @@ def test_prowlarr_auto_tags_cloudflare_indexers_and_handles_400(tmp_path: Path) 
             if body["name"] == "BlockedSite":
                 return httpx.Response(
                     400,
-                    json=[{"errorMessage": "Unable to access site, blocked by CloudFlare Protection."}],
+                    json=[
+                        {"errorMessage": "Unable to access site, blocked by CloudFlare Protection."}
+                    ],
                 )
             return httpx.Response(201, json=body)
         return httpx.Response(200, json=body or {"id": 1})
@@ -280,4 +330,3 @@ def test_prowlarr_auto_tags_cloudflare_indexers_and_handles_400(tmp_path: Path) 
 
     eztv = next(b for b in indexer_posts if b["name"] == "EZTV")
     assert eztv["tags"] == [9]
-

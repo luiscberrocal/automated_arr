@@ -68,6 +68,43 @@ def _try_login(
     return resp.status_code == 200 and resp.text.strip().lower() == "ok."
 
 
+def stop_all_torrents(
+    username: str,
+    passwords: list[str],
+    *,
+    base_url: str = "http://127.0.0.1:8081",
+    client: httpx.Client | None = None,
+) -> None:
+    """Stop (pause) every torrent, so none resume when qBittorrent restarts off the VPN.
+
+    Tries each password in turn. Stopped torrents stay stopped across restarts until the
+    user resumes them. Raises RuntimeError when qBittorrent cannot be reached or logged in.
+    """
+    own_client = client is None
+    http = client or httpx.Client(timeout=15.0)
+    try:
+        try:
+            logged_in = any(
+                _try_login(http, base_url, username, pw) for pw in dict.fromkeys(passwords) if pw
+            )
+        except httpx.HTTPError as exc:
+            raise RuntimeError(f"Could not reach qBittorrent at {base_url}: {exc}") from exc
+        if not logged_in:
+            raise RuntimeError(
+                f"Could not log in to qBittorrent at {base_url} as {username!r} to stop torrents."
+            )
+        data = {"hashes": "all"}
+        headers = _qbt_headers(base_url)
+        # qBittorrent 5.x renamed pause → stop; 4.x answers 404 to /stop.
+        resp = http.post(f"{base_url}/api/v2/torrents/stop", data=data, headers=headers)
+        if resp.status_code == 404:
+            resp = http.post(f"{base_url}/api/v2/torrents/pause", data=data, headers=headers)
+        resp.raise_for_status()
+    finally:
+        if own_client:
+            http.close()
+
+
 def generate_qbittorrent_pbkdf2(password: str, *, salt: bytes | None = None) -> str:
     """Generate a qBittorrent-compatible PBKDF2-HMAC-SHA512 password entry."""
     raw_salt = salt if salt is not None else os.urandom(16)

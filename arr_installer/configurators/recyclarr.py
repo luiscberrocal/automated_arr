@@ -25,9 +25,7 @@ def configure_recyclarr(
 ) -> bool:
     """Generate recyclarr.yml & secrets.yml and execute immediate TRaSH sync."""
     if not radarr_api_key and not sonarr_api_key:
-        console.print(
-            "[dim]Skipping Recyclarr (requires Radarr and/or Sonarr).[/dim]"
-        )
+        console.print("[dim]Skipping Recyclarr (requires Radarr and/or Sonarr).[/dim]")
         return False
 
     recyclarr_dir = config_dir / "recyclarr"
@@ -59,9 +57,7 @@ def configure_recyclarr(
     if not run_sync:
         return True
 
-    console.print(
-        f"Running Recyclarr sync (preset: [cyan]{state.recyclarr_preset}[/cyan])..."
-    )
+    console.print(f"Running Recyclarr sync (preset: [cyan]{state.recyclarr_preset}[/cyan])...")
     res = run_cmd(
         [
             "docker",
@@ -79,9 +75,7 @@ def configure_recyclarr(
         timeout=180,
     )
     if res.returncode == 0:
-        console.print(
-            "[green]✓[/green] Recyclarr synced TRaSH Quality Profiles & Custom Formats."
-        )
+        console.print("[green]✓[/green] Recyclarr synced TRaSH Quality Profiles & Custom Formats.")
         return True
 
     console.print(

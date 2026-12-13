@@ -12,15 +12,15 @@ from pathlib import Path
 from rich.console import Console
 
 from arr_installer.constants import (
-    DOCKER_DROPIN_DIR,
     DOCKER_MOUNT_DROPIN,
     FSTAB_BEGIN_MARKER,
     FSTAB_END_MARKER,
     FSTAB_PATH,
-    SMB_CREDENTIALS_DIR,
     SMB_CREDENTIALS_FILE,
+    SNAP_DOCKER_MOUNT_DROPIN,
 )
 from arr_installer.models import NasConfig, NasShare
+from arr_installer.system import snap_docker
 from arr_installer.system.ubuntu import run_cmd
 
 _SMB_ROW_RE = re.compile(r"^\s*(.+?)\s+(Disk|IPC|Printer)\s*(.*)$")
@@ -197,7 +197,9 @@ def build_fstab_entry(
 
     # SMB / CIFS
     share = nas.share_path.lstrip("/").replace(" ", r"\040")
-    auth_opt = "guest" if nas.smb_guest or not nas.smb_username else f"credentials={credentials_file}"
+    auth_opt = (
+        "guest" if nas.smb_guest or not nas.smb_username else f"credentials={credentials_file}"
+    )
     opts = (
         f"{auth_opt},uid={puid},gid={pgid},file_mode=0664,dir_mode=0775,"
         "iocharset=utf8,vers=3.0,_netdev,nofail,x-systemd.automount,x-systemd.idle-timeout=0"
@@ -212,16 +214,24 @@ def update_fstab_managed_block(
     """Insert, replace, or remove the managed arr-stack mount block in fstab text."""
     lines = fstab_content.splitlines()
     out: list[str] = []
-    skipping = False
+    # Lines seen since a BEGIN marker; dropped only once the matching END marker is found.
+    pending: list[str] | None = None
     for line in lines:
         if line.strip() == FSTAB_BEGIN_MARKER:
-            skipping = True
+            if pending is not None:
+                out.extend(pending)
+            pending = []
             continue
         if line.strip() == FSTAB_END_MARKER:
-            skipping = False
+            pending = None
             continue
-        if not skipping:
+        if pending is not None:
+            pending.append(line)
+        else:
             out.append(line)
+    # An unterminated block is not ours to delete: keep everything after the stray BEGIN.
+    if pending is not None:
+        out.extend(pending)
 
     # Trim trailing blank lines cleanly before re-appending
     while out and out[-1] == "":
@@ -284,15 +294,20 @@ def configure_docker_mount_dependency(
     """Ensure Docker waits for NAS mount before starting containers (or clear drop-in)."""
     if dry_run:
         return
+    # The drop-in must target the unit that actually runs dockerd: snap Docker has its own.
+    if snap_docker.snap_docker_path():
+        dropin, other = SNAP_DOCKER_MOUNT_DROPIN, DOCKER_MOUNT_DROPIN
+    else:
+        dropin, other = DOCKER_MOUNT_DROPIN, SNAP_DOCKER_MOUNT_DROPIN
+    other.unlink(missing_ok=True)
     if mount_point:
-        DOCKER_DROPIN_DIR.mkdir(parents=True, exist_ok=True)
-        DOCKER_MOUNT_DROPIN.write_text(
-            "[Unit]\n"
-            f"RequiresMountsFor={mount_point}\n",
+        dropin.parent.mkdir(parents=True, exist_ok=True)
+        dropin.write_text(
+            f"[Unit]\nRequiresMountsFor={mount_point}\n",
             encoding="utf-8",
         )
     else:
-        DOCKER_MOUNT_DROPIN.unlink(missing_ok=True)
+        dropin.unlink(missing_ok=True)
 
     run_cmd(["systemctl", "daemon-reload"], check=False, capture=True)
 
@@ -315,9 +330,7 @@ def apply_nas_mount(
     if nas is None:
         console.print("Removing managed NAS mount from /etc/fstab (switching to local storage)...")
         if not dry_run and FSTAB_PATH.exists():
-            updated = update_fstab_managed_block(
-                FSTAB_PATH.read_text(encoding="utf-8"), None
-            )
+            updated = update_fstab_managed_block(FSTAB_PATH.read_text(encoding="utf-8"), None)
             FSTAB_PATH.write_text(updated, encoding="utf-8")
             SMB_CREDENTIALS_FILE.unlink(missing_ok=True)
         configure_docker_mount_dependency(None, dry_run=dry_run)
@@ -333,8 +346,7 @@ def apply_nas_mount(
             write_smb_credentials(nas.smb_username, smb_password, dry_run=dry_run)
         elif not SMB_CREDENTIALS_FILE.exists() and not dry_run:
             raise RuntimeError(
-                "SMB password is required to create credentials file at "
-                f"{SMB_CREDENTIALS_FILE}."
+                f"SMB password is required to create credentials file at {SMB_CREDENTIALS_FILE}."
             )
 
     entry = build_fstab_entry(nas, puid=puid, pgid=pgid)

@@ -46,16 +46,12 @@ class ArrApiClient:
         return resp.json()
 
     def post(self, endpoint: str, payload: dict[str, Any]) -> Any:
-        resp = self._client.post(
-            self._url(endpoint), json=payload, headers=self._headers
-        )
+        resp = self._client.post(self._url(endpoint), json=payload, headers=self._headers)
         resp.raise_for_status()
         return resp.json() if resp.content else None
 
     def put(self, endpoint: str, payload: dict[str, Any]) -> Any:
-        resp = self._client.put(
-            self._url(endpoint), json=payload, headers=self._headers
-        )
+        resp = self._client.put(self._url(endpoint), json=payload, headers=self._headers)
         resp.raise_for_status()
         return resp.json() if resp.content else None
 

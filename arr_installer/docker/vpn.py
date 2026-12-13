@@ -3,34 +3,14 @@
 from __future__ import annotations
 
 import shutil
-from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
 
-from arr_installer.constants import CONFIG_DIR, GLUETUN_ENV_FILE
+from arr_installer.constants import CONFIG_DIR, GLUETUN_ENV_FILE, LEGACY_GLUETUN_ENV_FILE
 from arr_installer.models import RuntimeSecrets, VpnConfig
-
-
-@dataclass(frozen=True)
-class VpnProviderSpec:
-    """Declarative metadata for a Gluetun-supported VPN provider."""
-
-    id: str  # Exact Gluetun VPN_SERVICE_PROVIDER value (or "custom_wg"/"custom_ovpn")
-    gluetun_provider: str  # Value written to VPN_SERVICE_PROVIDER
-    display_name: str
-    protocols: tuple[str, ...]  # Allowed VPN_TYPE values, preferred first
-    wg_needs_addresses: bool = False
-    wg_needs_endpoint: bool = False
-    wg_optional_preshared_key: bool = False
-    supports_port_forwarding: bool = False
-    port_forwarding_protocols: tuple[str, ...] = ()
-    supports_free_only: bool = False
-    supports_static_input_port: bool = False
-    uses_regions: bool = False
-    supports_nord_token_exchange: bool = False
-    credential_hint: str = ""
-
+from arr_installer.parsing import is_ascii_digits
+from arr_installer.schemas import VpnProviderSpec
 
 VPN_PROVIDERS: dict[str, VpnProviderSpec] = {
     "protonvpn": VpnProviderSpec(
@@ -166,11 +146,18 @@ def parse_wireguard_conf(conf_text: str) -> dict[str, str]:
         elif k == "presharedkey":
             parsed["preshared_key"] = v
         elif k == "endpoint":
-            if ":" in v:
-                host_part, port_part = v.rsplit(":", 1)
-                parsed["endpoint_ip"] = host_part.strip("[]")
+            if v.startswith("["):
+                # Bracketed IPv6, with or without a port: [2001:db8::1]:51820
+                host_part, _, rest = v[1:].partition("]")
+                parsed["endpoint_ip"] = host_part
+                if rest.startswith(":"):
+                    parsed["endpoint_port"] = rest[1:].strip()
+            elif v.count(":") == 1:
+                host_part, port_part = v.split(":", 1)
+                parsed["endpoint_ip"] = host_part
                 parsed["endpoint_port"] = port_part.strip()
             else:
+                # A bare host, or an unbracketed IPv6 address, which cannot carry a port.
                 parsed["endpoint_ip"] = v
     return parsed
 
@@ -203,30 +190,27 @@ def build_gluetun_secret_env(
     vpn: VpnConfig,
     secrets: RuntimeSecrets,
 ) -> dict[str, str]:
-    """Build secret-only environment variables for root-only `/etc/arr-stack/.gluetun.env`."""
+    """Build secret-only environment variables for the root-only Gluetun env file."""
     env: dict[str, str] = {}
+
+    def put(key: str, value: str | None) -> None:
+        # Strip first, then check: a whitespace-only secret must not become a blank variable.
+        value = (value or "").strip()
+        if value:
+            env[key] = value
+
     if vpn.vpn_type == "wireguard":
-        if secrets.vpn_wireguard_private_key:
-            env["WIREGUARD_PRIVATE_KEY"] = secrets.vpn_wireguard_private_key.strip()
-        if secrets.vpn_wireguard_addresses:
-            env["WIREGUARD_ADDRESSES"] = secrets.vpn_wireguard_addresses.strip()
-        if secrets.vpn_wireguard_public_key:
-            env["WIREGUARD_PUBLIC_KEY"] = secrets.vpn_wireguard_public_key.strip()
-        if secrets.vpn_wireguard_endpoint_ip:
-            env["WIREGUARD_ENDPOINT_IP"] = secrets.vpn_wireguard_endpoint_ip.strip()
-        if secrets.vpn_wireguard_endpoint_port:
-            env["WIREGUARD_ENDPOINT_PORT"] = secrets.vpn_wireguard_endpoint_port.strip()
-        if secrets.vpn_wireguard_preshared_key:
-            env["WIREGUARD_PRESHARED_KEY"] = secrets.vpn_wireguard_preshared_key.strip()
+        put("WIREGUARD_PRIVATE_KEY", secrets.vpn_wireguard_private_key)
+        put("WIREGUARD_ADDRESSES", secrets.vpn_wireguard_addresses)
+        put("WIREGUARD_PUBLIC_KEY", secrets.vpn_wireguard_public_key)
+        put("WIREGUARD_ENDPOINT_IP", secrets.vpn_wireguard_endpoint_ip)
+        put("WIREGUARD_ENDPOINT_PORT", secrets.vpn_wireguard_endpoint_port)
+        put("WIREGUARD_PRESHARED_KEY", secrets.vpn_wireguard_preshared_key)
     else:
-        if secrets.vpn_openvpn_user:
-            user = secrets.vpn_openvpn_user.strip()
+        user = (secrets.vpn_openvpn_user or "").strip()
+        if user:
             # ProtonVPN OpenVPN requires +pmp suffix for NAT-PMP port forwarding
-            if (
-                vpn.provider == "protonvpn"
-                and vpn.port_forwarding
-                and not user.endswith("+pmp")
-            ):
+            if vpn.provider == "protonvpn" and vpn.port_forwarding and not user.endswith("+pmp"):
                 user = f"{user}+pmp"
             env["OPENVPN_USER"] = user
         if secrets.vpn_openvpn_password:
@@ -263,6 +247,29 @@ def write_gluetun_env_file(
         pass
 
 
+def migrate_legacy_gluetun_env_file(
+    *,
+    legacy: Path = LEGACY_GLUETUN_ENV_FILE,
+    path: Path = GLUETUN_ENV_FILE,
+    dry_run: bool = False,
+) -> bool:
+    """Move credentials saved in /etc/arr-stack by older installers into the stack directory.
+
+    Returns True when a file was moved. A file already at ``path`` wins; the legacy copy is
+    then left alone so nothing is overwritten.
+    """
+    if dry_run or path.exists() or not legacy.exists():
+        return False
+    env_vars: dict[str, str] = {}
+    for line in legacy.read_text(encoding="utf-8").splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip():
+            env_vars[key.strip()] = value
+    write_gluetun_env_file(env_vars, path=path)
+    legacy.unlink()
+    return True
+
+
 def install_custom_openvpn_config(
     src_path: Path,
     *,
@@ -290,4 +297,4 @@ def read_gluetun_forwarded_port(config_dir: Path = CONFIG_DIR) -> int | None:
     if not pf_file.exists():
         return None
     raw = pf_file.read_text(encoding="utf-8", errors="ignore").strip()
-    return int(raw) if raw.isdigit() and int(raw) > 0 else None
+    return int(raw) if is_ascii_digits(raw) and int(raw) > 0 else None

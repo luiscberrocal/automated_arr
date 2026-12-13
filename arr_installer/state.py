@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from arr_installer.constants import STATE_FILE
+from arr_installer.constants import STATE_FILE, VPN_ROUTABLE_APPS
 from arr_installer.models import StackState, StateDiff
 
 
@@ -50,21 +50,23 @@ def diff_states(old: StackState | None, new: StackState) -> StateDiff:
     removed = [app for app in old.apps if app not in new_set]
 
     storage_changed = (
-        old.storage.mode != new.storage.mode
-        or old.storage.media_root != new.storage.media_root
+        old.storage.mode != new.storage.mode or old.storage.media_root != new.storage.media_root
     )
-    nas_mount_changed = (
-        old.storage.mode != new.storage.mode
-        or old.storage.nas != new.storage.nas
-    )
+    nas_mount_changed = old.storage.mode != new.storage.mode or old.storage.nas != new.storage.nas
     incomplete_mode_changed = (
-        old.storage.sabnzbd_download_dir_container
-        != new.storage.sabnzbd_download_dir_container
-        or old.storage.sabnzbd_local_incomplete_path
-        != new.storage.sabnzbd_local_incomplete_path
+        old.storage.sabnzbd_download_dir_container != new.storage.sabnzbd_download_dir_container
+        or old.storage.sabnzbd_local_incomplete_path != new.storage.sabnzbd_local_incomplete_path
     )
     recyclarr_preset_changed = old.recyclarr_preset != new.recyclarr_preset
     vpn_changed = old.vpn != new.vpn
+    apps_leaving_vpn = [
+        app
+        for app in VPN_ROUTABLE_APPS
+        if app in old.apps
+        and app in new.apps
+        and old.vpn.routes_app(app)
+        and not new.vpn.routes_app(app)
+    ]
 
     return StateDiff(
         is_first_install=False,
@@ -77,4 +79,5 @@ def diff_states(old: StackState | None, new: StackState) -> StateDiff:
         incomplete_mode_changed=incomplete_mode_changed,
         recyclarr_preset_changed=recyclarr_preset_changed,
         vpn_changed=vpn_changed,
+        apps_leaving_vpn=apps_leaving_vpn,
     )

@@ -24,3 +24,14 @@ Thumbs.db
 *.smbcredentials
 .jellyfin_apikey
 state.json
+
+# Coverage
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
+# Hypothesis example database
+.hypothesis/
+/arr-stack-01
+/arr-stack-03

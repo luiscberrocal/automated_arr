@@ -9,8 +9,6 @@ from typing import Any
 
 import httpx
 import yaml
-from rich.console import Console
-
 from arr_installer.configurators.prowlarr import configure_prowlarr
 from arr_installer.configurators.qbittorrent import configure_qbittorrent
 from arr_installer.configurators.radarr import configure_radarr
@@ -23,6 +21,7 @@ from arr_installer.docker.vpn import (
 )
 from arr_installer.models import RuntimeSecrets, StackState, VpnConfig
 from arr_installer.state import diff_states, load_state, save_state
+from rich.console import Console
 
 
 def test_compose_protonvpn_wireguard_with_port_forwarding() -> None:
@@ -202,7 +201,9 @@ def test_configurators_use_gluetun_hostname_and_port_forwarding(tmp_path: Path) 
     for app in ("radarr", "prowlarr"):
         d = tmp_path / app
         d.mkdir(parents=True, exist_ok=True)
-        (d / "config.xml").write_text(f"<Config><ApiKey>{app}_k</ApiKey></Config>", encoding="utf-8")
+        (d / "config.xml").write_text(
+            f"<Config><ApiKey>{app}_k</ApiKey></Config>", encoding="utf-8"
+        )
 
     posted: list[tuple[str, Any]] = []
 
@@ -211,7 +212,11 @@ def test_configurators_use_gluetun_hostname_and_port_forwarding(tmp_path: Path) 
         if request.method == "POST":
             posted.append((request.url.path, body))
         p = request.url.path
-        if p.endswith("/rootfolder") or p.endswith("/downloadclient") or p.endswith("/applications"):
+        if (
+            p.endswith("/rootfolder")
+            or p.endswith("/downloadclient")
+            or p.endswith("/applications")
+        ):
             return httpx.Response(200, json=[])
         if p.endswith("/config/mediamanagement") or p.endswith("/config/naming"):
             return httpx.Response(200, json={"id": 1})

@@ -1,6 +1,6 @@
 # automated_arr
 
-Interactive, TRaSH-Guides-compliant `*arr` stack installer, NAS share discoverer, and auto-configurator for Ubuntu Server (tested on **Ubuntu Server 26.04.1 LTS**).
+Interactive, TRaSH-Guides-compliant `*arr` stack installer, NAS share discoverer, and auto-configurator for Ubuntu Server (tested on **Ubuntu Server 26.04.1 LTS**) and Ubuntu-based distributions such as **Pop!_OS 24.04 LTS**.
 
 ## Features
 
@@ -16,10 +16,19 @@ Interactive, TRaSH-Guides-compliant `*arr` stack installer, NAS share discoverer
   - **Recyclarr** (daily cron) — Official TRaSH Guides Quality Profiles & Custom Formats sync for Radarr & Sonarr
   - **Bazarr** (`:6767`) — Automatic subtitle downloader (auto-linked to Radarr, Sonarr & unified login)
   - **Seerr** (`:5055`) — Netflix-style media request portal (official Jellyseerr successor) for Jellyfin, Radarr & Sonarr
-  - **FlareSolverr** (`:8191`) — Cloudflare challenge proxy (auto-linked as a Prowlarr indexer proxy with tag `flaresolverr`)
+  - **FlareSolverr** (`:8191`) — Cloudflare challenge proxy (auto-linked as a Prowlarr indexer proxy with tag `flaresolverr`; when Prowlarr is routed through Gluetun, FlareSolverr is too, so Cloudflare clearance cookies match Prowlarr's VPN IP and your home IP is never exposed)
   - **Homepage** (`:3000`) — Auto-wired dashboard with live `*arr`/downloader/Jellyfin widgets, Docker container status, and host/storage stats
 - **Single Unified Login Chosen Upfront**:
   - Choose one admin username and password at the very start of the wizard — automatically applied across Radarr, Sonarr, Lidarr, Prowlarr, SABnzbd, qBittorrent, and Jellyfin so there's no per-app password setup needed later.
+- **Homepage Dashboard Login (on by default)**:
+  - Homepage has no login of its own, so the installer puts a small Caddy proxy (`homepage-auth`) in front of it on `:3000` and Homepage itself is not published. The dashboard shows your API keys and stack status, so it gets its **own** username and password: the wizard refuses the `*arr` admin username or password. The default username is `dashboard`.
+  - The password is stored only as a bcrypt hash, in `config/homepage-auth/Caddyfile` (root-only). On re-runs you can keep the saved login or set a new one.
+  - With `--config`, set `secrets.homepage_username` and `secrets.homepage_password`. If no password is given and none is saved, one is generated and saved root-only in `secrets/.homepage_password` in the stack directory.
+- **Optional Public Domain (reverse proxy, off by default)**:
+  - Give a base domain (e.g. `home.example.com`) and each web app is reached at `<app>.<domain>`: `homepage.home.example.com`, `sonarr.home.example.com`, `qbittorrent.home.example.com`, and so on. Choose HTTP or HTTPS for the proxy.
+  - The installer points the Homepage tiles and printed URLs at those names, adds SABnzbd's name to its hostname allow-list, and writes a ready-to-use nginx config to `nginx/arr-stack.conf` in the stack directory (one `server` block per app, with WebSocket support). Copy it to `/etc/nginx/conf.d/`, point DNS at the nginx host, and reload nginx. For HTTPS, run the `certbot --nginx` command printed at the top of that file.
+  - The Homepage name goes through the dashboard login. The apps stay reachable at `http://<server-ip>:<port>` too. Plain HTTP sends logins unencrypted, so use it only on a trusted network.
+  - With `--config`, set `"public_access": {"domain": "home.example.com", "scheme": "http"}`. Leave it out to keep it off.
 - **Optional Guided Indexer Setup (Prowlarr)**:
   - Tick popular Usenet indexers (**NZBgeek, NzbPlanet, DrunkenSlug, NZBFinder, DOGnzb, altHUB**, or Custom Newznab) and/or Torrent indexers (**YTS, EZTV, 1337x, Nyaa.si**, or Custom Torznab) right in the wizard — Prowlarr automatically syncs them straight into Radarr, Sonarr, and Lidarr.
 - **Local or Auto-Discovered NAS Storage**:
@@ -49,6 +58,23 @@ sudo ./install.sh
 > sudo ./install.sh
 > ```
 
+### Pop!_OS and other Ubuntu-based distributions
+
+The installer reads `UBUNTU_CODENAME` from `/etc/os-release`, so on Pop!_OS 24.04 it installs Docker CE from Docker's `noble` repository.
+
+#### Docker installed as a snap
+
+On desktops Docker is often the snap package (`which docker` prints `/snap/bin/docker`). The installer keeps it. Replacing it would delete every image, container and volume it holds. Snap Docker runs in a sandbox with its own view of the filesystem, though:
+
+- It can use folders under `/home` (but not inside hidden folders directly in your home, such as `~/.local`), `/media` and `/mnt`.
+- It cannot read files in `/etc`, and bind mounts from `/srv` or `/opt` show empty folders, so media written there would never reach your disk.
+
+So with snap Docker, put the stack directory and the media folder under your home folder (a NAS mount point under `/mnt` or `/media` is fine). The installer checks this before it changes anything, and the wizard suggests `~/media` in place of `/srv/media`:
+
+```bash
+sudo ./install.sh --stack-dir /home/<you>/arr-stack
+```
+
 ### Optional CLI Flags
 
 - **Preview without making changes**:
@@ -59,12 +85,57 @@ sudo ./install.sh
   ```bash
   sudo ./install.sh --config my-stack.json
   ```
+- **Install somewhere other than `/opt/arr-stack`** (keep it on a local disk, not the NAS):
+  ```bash
+  sudo ./install.sh --stack-dir /data/arr-stack
+  # or
+  sudo ARR_STACK_DIR=/data/arr-stack ./install.sh
+  ```
+  The directory can be absolute or relative; a relative path is taken from the directory you run the installer in (for example `--stack-dir ../arr-stack`) and is recorded as an absolute path. A leading `~` is refused, because under `sudo` it would point to root's home. `--stack-dir` wins over `ARR_STACK_DIR`. After a successful install the directory is recorded in `/etc/arr-stack/stack_dir`, so later runs of `sudo ./install.sh` reuse it without the flag. Changing it later starts a fresh stack in the new directory: stop the old one first (`docker compose down` in the old directory), or move the directory and pass the new path.
+
+## Post-Install: Pick Public Torrent Indexers in Prowlarr
+
+After the stack is running, this command lists every Prowlarr indexer that is a **public torrent** tracker in **en-US** carrying both **Movies and TV** categories. It tests the connection of each one not yet added, then shows a checkbox list:
+
+- `✓` passed the test (pre-checked), `✗` failed with the reason (unchecked; tick it to add it anyway with `forceSave`), `•` already in Prowlarr (pre-checked, not re-tested; untick to remove it after a confirmation).
+- `space` toggles one, `a` toggles all, `i` inverts, `enter` applies. Prowlarr then syncs the result to Radarr, Sonarr and Lidarr.
+
+```bash
+just prowlarr-indexers                       # uses the recorded stack directory
+just prowlarr-indexers /data/arr-stack       # or name it
+# or directly:
+sudo /opt/arr-stack/.venv/bin/python -m arr_installer.configurators.prowlarr_indexers --stack-dir /opt/arr-stack
+```
+
+Options: `--language` (default `en-US`), `--workers` (indexers tested at once, default 8), `--url` (default `http://127.0.0.1:9696`), `--api-key` (default: read from `<stack>/config/prowlarr/config.xml`). Cloudflare-protected indexers are tagged `flaresolverr` when the installer set up FlareSolverr, so their tests go through it.
+
+## Remove a Stack to Reinstall It
+
+`just clean-stack` stops the stack's containers, deletes its directory (configs, secrets, `state.json`, `.venv`) and, if it is the recorded stack, removes `/etc/arr-stack/stack_dir` and the per-install keys there. Media folders are never touched. It asks you to type the directory name to confirm; `--yes` skips that.
+
+```bash
+just clean-stack                             # the recorded stack directory
+just clean-stack /home/you/arr-stack --yes   # or name it
+sudo ./install.sh --stack-dir /home/you/arr-stack
+```
+
+It refuses a directory that has neither `state.json` nor `docker-compose.yml`. A managed NAS mount in `/etc/fstab` and the Docker `arr-mounts.conf` drop-in are left in place; it prints a note if the fstab block exists.
 
 ## Gluetun VPN Setup & Getting Provider Credentials
 
-When you select **VPN-Protected `*arr` Stack with Gluetun kill-switch** at the start of `sudo ./install.sh`, routed containers (qBittorrent by default, and optionally Prowlarr) share Gluetun's network namespace. If the VPN drops, Gluetun's built-in firewall blocks all traffic automatically.
+When you select **VPN-Protected `*arr` Stack with Gluetun kill-switch** at the start of `sudo ./install.sh`, routed containers share Gluetun's network namespace. If the VPN drops, Gluetun's built-in firewall blocks all traffic automatically.
 
-> **Important:** In Gluetun mode, qBittorrent's WebUI stays on `:8081` (published via Gluetun), host torrent port `6881` is closed, and Radarr/Sonarr/Lidarr are automatically configured to reach qBittorrent at `gluetun:8081`. Credentials are saved root-only (`0600`) in `/etc/arr-stack/.gluetun.env`.
+By default both **qBittorrent and Prowlarr** are routed (FlareSolverr follows Prowlarr). Prowlarr runs every indexer search, RSS poll and `.torrent` download that Radarr, Sonarr and Lidarr ask for, so routing only qBittorrent would still show your home IP to every tracker site. You can still pick "qBittorrent only" in the wizard; a later re-run keeps that choice.
+
+**Standard mode (no VPN)** stays available, for example for a test install or a Usenet-only stack. Turning the VPN off on an existing install, or taking qBittorrent or Prowlarr off the VPN, shows a warning first. For qBittorrent you then choose between:
+
+- **Stop all torrents first** (recommended): the installer asks for qBittorrent's current Web UI password and stops every torrent while qBittorrent is still behind the VPN. They stay stopped until you resume them. If they can't be stopped, nothing is changed.
+- **Keep them running**: fine for a test install. Active and seeding torrents resume from your home IP.
+- **Cancel**: keep the VPN and change nothing.
+
+With `--config`, torrents are stopped too unless the file sets `"stop_torrents_before_vpn_off": false`. Give the current password as `secrets.qbittorrent_current_password`, or the installer tries `secrets.admin_password`. If the file leaves out `vpn.routed_apps`, both apps are routed.
+
+> **Important:** In Gluetun mode, qBittorrent's WebUI stays on `:8081` (published via Gluetun), host torrent port `6881` is closed, and Radarr/Sonarr/Lidarr are automatically configured to reach qBittorrent at `gluetun:8081`. Credentials are saved root-only (`0600`) in `<stack directory>/secrets/.gluetun.env`; a file left in `/etc/arr-stack/.gluetun.env` by an older installer is moved there on the next run.
 
 ### How to get credentials for each provider
 
@@ -106,14 +177,18 @@ At the end of installation, the Verification Dashboard automatically queries the
 
 ## Architecture & Paths on Server
 
+Paths below use the default stack directory, `/opt/arr-stack`; see `--stack-dir` above to change it.
+
 | Path | Purpose |
 | :--- | :--- |
 | `/opt/arr-stack/docker-compose.yml` | Generated Compose stack |
 | `/opt/arr-stack/.env` | PUID/PGID, TZ, `MEDIA_ROOT`, `CONFIG_DIR` |
+| `/opt/arr-stack/justfile` | Compose shortcuts — run `just up`, `just down`, `just restart [service]`, `just update`, `just ps`, `just logs [service]` from the stack directory |
 | `/opt/arr-stack/state.json` | Persisted wizard selections for re-runs & migrations |
 | `/opt/arr-stack/config/<app>` | App configs & SQLite databases (always on local SSD) |
 | `/etc/arr-stack/.smbcredentials` | Root-only (`0600`) SMB credentials when SMB auth is used |
-| `/etc/arr-stack/.gluetun.env` | Root-only (`0600`) Gluetun VPN private keys / credentials when VPN mode is enabled |
+| `/etc/arr-stack/stack_dir` | Stack directory of the last successful install, reused by later runs |
+| `/opt/arr-stack/secrets/.gluetun.env` | Root-only (`0600`) Gluetun VPN private keys / credentials when VPN mode is enabled |
 | `/etc/systemd/system/docker.service.d/arr-mounts.conf` | Ensures Docker waits for NAS mount before starting containers |
 
 ## Development & Tests
@@ -122,4 +197,23 @@ At the end of installation, the Verification Dashboard automatically queries the
 python3 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 .venv/bin/pytest -v
+
+# With coverage report
+.venv/bin/pytest --cov
 ```
+
+### Container image versions
+
+Images are never pulled as `latest`. Every image is pinned to an explicit release tag in
+[`arr_installer/docker/images.toml`](arr_installer/docker/images.toml), and the compose
+template reads its pins from that file.
+
+```bash
+just images-check    # compare every pin with upstream; exits 1 if any are stale
+just images-update   # rewrite stale tags in images.toml (then re-run tests and commit)
+```
+
+linuxserver.io images are checked against the version label of their `latest` build.
+All other images are checked against their highest stable `X.Y.Z` tag. Recyclarr stays on
+major 8 (`major = 8`), because `recyclarr.yml.j2` targets the v8 config schema. The check
+reports any newer major as informational only.

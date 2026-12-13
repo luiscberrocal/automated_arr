@@ -7,8 +7,6 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from rich.console import Console
-
 from arr_installer.configurators.jellyfin import configure_jellyfin
 from arr_installer.configurators.lidarr import configure_lidarr
 from arr_installer.configurators.prowlarr import configure_prowlarr
@@ -21,14 +19,13 @@ from arr_installer.configurators.sabnzbd import configure_sabnzbd
 from arr_installer.configurators.sonarr import configure_sonarr
 from arr_installer.models import IndexerSpec, RuntimeSecrets, StackState, StorageConfig
 from arr_installer.verify import check_hardlink_and_atomic_move
+from rich.console import Console
 
 
 def _write_arr_xml(config_dir: Path, app: str, key: str) -> None:
     d = config_dir / app
     d.mkdir(parents=True, exist_ok=True)
-    (d / "config.xml").write_text(
-        f"<Config><ApiKey>{key}</ApiKey></Config>\n", encoding="utf-8"
-    )
+    (d / "config.xml").write_text(f"<Config><ApiKey>{key}</ApiKey></Config>\n", encoding="utf-8")
 
 
 def test_sabnzbd_configurator(tmp_path: Path) -> None:
@@ -294,9 +291,13 @@ def test_radarr_sonarr_lidarr_and_prowlarr_configurators(tmp_path: Path) -> None
     assert len(idx_posts) == 2
     geek_post = next(b for b in idx_posts if b["name"] == "NZBgeek")
     assert geek_post["appProfileId"] == 1
-    assert any(f["name"] == "apiKey" and f["value"] == "geek_api_key_xyz" for f in geek_post["fields"])
+    assert any(
+        f["name"] == "apiKey" and f["value"] == "geek_api_key_xyz" for f in geek_post["fields"]
+    )
     yts_post = next(b for b in idx_posts if b["name"] == "YTS")
-    assert any(f["name"] == "baseUrl" and f["value"] == "https://yts.pw/" for f in yts_post["fields"])
+    assert any(
+        f["name"] == "baseUrl" and f["value"] == "https://yts.pw/" for f in yts_post["fields"]
+    )
     assert any(
         m == "POST" and p.endswith("/command") and b.get("name") == "ApplicationIndexerSync"
         for m, p, b in recorded
@@ -306,8 +307,7 @@ def test_radarr_sonarr_lidarr_and_prowlarr_configurators(tmp_path: Path) -> None
     host_puts = [b for m, p, b in recorded if m == "PUT" and "/config/host/" in p]
     assert len(host_puts) == 4
     assert all(
-        h["authenticationMethod"] == "forms" and h["username"] == "testuser"
-        for h in host_puts
+        h["authenticationMethod"] == "forms" and h["username"] == "testuser" for h in host_puts
     )
 
     # Verify both SABnzbd and qBittorrent (port 8081) were registered
@@ -320,8 +320,7 @@ def test_radarr_sonarr_lidarr_and_prowlarr_configurators(tmp_path: Path) -> None
     assert any(b["path"] == "/data/media/movies" for b in root_posts)
     assert any(b["path"] == "/data/media/tv" for b in root_posts)
     assert any(
-        b["path"] == "/data/media/music" and b["defaultMetadataProfileId"] == 1
-        for b in root_posts
+        b["path"] == "/data/media/music" and b["defaultMetadataProfileId"] == 1 for b in root_posts
     )
     assert any(m == "DELETE" and p.endswith("/applications/99") for m, p, _ in recorded)
 

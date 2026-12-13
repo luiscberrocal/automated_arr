@@ -14,6 +14,7 @@ from arr_installer.configurators.base import (
 )
 from arr_installer.constants import CONFIG_DIR, SABNZBD_UNWANTED_EXTENSIONS
 from arr_installer.models import RuntimeSecrets, StackState
+from arr_installer.public_access import public_hostname
 
 
 def configure_sabnzbd(
@@ -43,6 +44,7 @@ def configure_sabnzbd(
             "127.0.0.1",
             hostname,
             primary_ip,
+            public_hostname(state, "sabnzbd"),
         }
         - {""}
     )

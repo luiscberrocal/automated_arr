@@ -27,6 +27,28 @@ _JINJA_ENV = Environment(
 )
 
 
+def flaresolverr_routes_via_vpn(state: StackState) -> bool:
+    """FlareSolverr follows Prowlarr through Gluetun.
+
+    Cloudflare ``cf_clearance`` cookies are bound to the solving IP, so FlareSolverr must
+    exit from the same public IP as Prowlarr (and must not leak the host IP).
+    """
+    return (
+        "flaresolverr" in state.apps
+        and "prowlarr" in state.apps
+        and state.vpn.routes_app("prowlarr")
+    )
+
+
+def flaresolverr_internal_url(state: StackState) -> str:
+    """URL Prowlarr uses to reach FlareSolverr (shared netns when both are on Gluetun)."""
+    return (
+        "http://localhost:8191"
+        if flaresolverr_routes_via_vpn(state)
+        else "http://flaresolverr:8191"
+    )
+
+
 def render_compose_yaml(
     state: StackState,
     *,
@@ -41,8 +63,7 @@ def render_compose_yaml(
         dri_groups.append(state.video_gid)
 
     sabnzbd_local_incomplete = (
-        state.storage.mode == "nas"
-        and state.storage.sabnzbd_incomplete_mode == "local_ssd"
+        state.storage.mode == "nas" and state.storage.sabnzbd_incomplete_mode == "local_ssd"
     )
     vpn = state.vpn
     return template.render(
@@ -58,6 +79,7 @@ def render_compose_yaml(
         gluetun_env_file=str(gluetun_env_file),
         qbit_via_vpn=vpn.routes_app("qbittorrent") and "qbittorrent" in state.apps,
         prowlarr_via_vpn=vpn.routes_app("prowlarr") and "prowlarr" in state.apps,
+        flaresolverr_via_vpn=flaresolverr_routes_via_vpn(state),
     )
 
 
@@ -84,26 +106,39 @@ def render_recyclarr_yaml(state: StackState) -> str:
     )
 
 
+def render_stack_justfile() -> str:
+    """Render the stack's justfile with simple docker compose recipes (up/down/restart...)."""
+    return _JINJA_ENV.get_template("justfile.j2").render()
+
+
 def write_compose_files(
     state: StackState,
     console: Console,
     *,
     compose_path: Path = COMPOSE_FILE,
     env_path: Path = ENV_FILE,
+    justfile_path: Path | None = None,
     dry_run: bool = False,
 ) -> None:
-    """Write docker-compose.yml and .env to STACK_DIR."""
+    """Write docker-compose.yml, .env and a compose-helper justfile to STACK_DIR."""
     compose_content = render_compose_yaml(state)
     env_content = render_env_file(state)
+    justfile_path = justfile_path or compose_path.parent / "justfile"
 
     if dry_run:
-        console.print(f"[dim](dry-run) Would write {compose_path} and {env_path}.[/dim]")
+        console.print(
+            f"[dim](dry-run) Would write {compose_path}, {env_path} and {justfile_path}.[/dim]"
+        )
         return
 
     compose_path.parent.mkdir(parents=True, exist_ok=True)
     compose_path.write_text(compose_content, encoding="utf-8")
     env_path.write_text(env_content, encoding="utf-8")
-    console.print(f"[green]✓[/green] Generated [cyan]{compose_path}[/cyan] and [cyan]{env_path}[/cyan].")
+    justfile_path.write_text(render_stack_justfile(), encoding="utf-8")
+    console.print(
+        f"[green]✓[/green] Generated [cyan]{compose_path}[/cyan], [cyan]{env_path}[/cyan] "
+        f"and [cyan]{justfile_path}[/cyan]."
+    )
 
 
 def compose_down(

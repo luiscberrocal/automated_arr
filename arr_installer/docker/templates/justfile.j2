@@ -1,0 +1,35 @@
+{% raw %}# Managed by arr-installer: re-running `sudo ./install.sh` regenerates this file.
+# Run `just` in this directory to list recipes. Compose needs root to read secrets/.gluetun.env,
+# so every recipe goes through sudo; COMPOSE_FILE is cleared so a stray shell value can't interfere.
+
+dc := "sudo env -u COMPOSE_FILE docker compose -f docker-compose.yml"
+
+# List available recipes
+default:
+    @just --list
+
+# Start the stack (or apply compose changes): just up [service...]
+up *services:
+    {{dc}} up -d --remove-orphans {{services}}
+
+# Stop and remove the stack's containers (config and media are kept)
+down:
+    {{dc}} down
+
+# Recreate containers so compose changes apply: just restart [service...]
+restart *services:
+    {{dc}} up -d --force-recreate --remove-orphans {{services}}
+
+# Pull newer images and recreate the containers that changed
+update:
+    {{dc}} pull
+    {{dc}} up -d --remove-orphans
+
+# Show container status
+ps:
+    {{dc}} ps
+
+# Follow logs: just logs [service...]
+logs *services:
+    {{dc}} logs -f --tail 100 {{services}}
+{% endraw %}

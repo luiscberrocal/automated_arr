@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 
 import questionary
@@ -12,19 +11,27 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from arr_installer.configurators.homepage_auth import (
+    caddyfile_username,
+    default_homepage_username,
+    validate_homepage_password,
+    validate_homepage_username,
+)
 from arr_installer.constants import (
     DEFAULT_LOCAL_INCOMPLETE_DIR,
     DEFAULT_LOCAL_MEDIA_DIR,
     DEFAULT_NAS_MOUNT_POINT,
     GLUETUN_ENV_FILE,
+    HOMEPAGE_CADDYFILE,
+    NGINX_EXAMPLE_FILE,
     RECYCLARR_PRESETS,
+    VPN_ROUTABLE_APPS,
 )
 from arr_installer.docker.registry import APP_ORDER, APP_REGISTRY
 from arr_installer.docker.vpn import (
     VPN_PROVIDER_ORDER,
     VPN_PROVIDERS,
     fetch_nordvpn_wireguard_key,
-    get_provider_spec,
     parse_wireguard_conf,
 )
 from arr_installer.models import (
@@ -32,18 +39,22 @@ from arr_installer.models import (
     MigrationAction,
     NasConfig,
     NasShare,
+    PublicAccessConfig,
     RuntimeSecrets,
     StackState,
-    StateDiff,
     StorageConfig,
     VpnConfig,
 )
+from arr_installer.parsing import has_parent_segment, is_ascii_digits
+from arr_installer.public_access import PUBLIC_WEB_APPS, normalize_domain, validate_domain
+from arr_installer.schemas import WizardResult
 from arr_installer.state import diff_states
 from arr_installer.system.nas import (
     check_nas_reachable,
     discover_nfs_shares,
     discover_smb_shares,
 )
+from arr_installer.system.snap_docker import default_host_dir, validate_host_dir
 from arr_installer.system.storage import directory_has_files
 from arr_installer.system.ubuntu import SystemInfo, lan_subnet_for_ip
 
@@ -74,24 +85,25 @@ _INDEXER_PRESETS: list[tuple[str, str, str, bool, str]] = [
     ("NZBFinder", "NZBFinder", "usenet", True, "Usenet indexer (API key)"),
     ("DOGnzb", "DOGnzb", "usenet", True, "Usenet indexer (API key)"),
     ("altHUB", "altHUB", "usenet", True, "Usenet indexer (API key)"),
-    ("Generic Newznab", "Custom Newznab", "usenet", True, "Any other Newznab Usenet indexer (URL + API key)"),
+    (
+        "Generic Newznab",
+        "Custom Newznab",
+        "usenet",
+        True,
+        "Any other Newznab Usenet indexer (URL + API key)",
+    ),
     ("YTS", "YTS", "torrent", False, "Public movie torrent indexer (no API key needed)"),
     ("EZTV", "EZTV", "torrent", False, "Public TV torrent indexer (no API key needed)"),
     ("1337x", "1337x", "torrent", False, "Public general torrent indexer (no API key needed)"),
     ("Nyaa.si", "Nyaa.si", "torrent", False, "Public anime torrent indexer (no API key needed)"),
-    ("Generic Torznab", "Custom Torznab", "torrent", True, "Any private/custom Torznab indexer (URL + API key)"),
+    (
+        "Generic Torznab",
+        "Custom Torznab",
+        "torrent",
+        True,
+        "Any private/custom Torznab indexer (URL + API key)",
+    ),
 ]
-
-
-@dataclass
-class WizardResult:
-    """Output collected from the interactive wizard."""
-
-    state: StackState
-    secrets: RuntimeSecrets
-    diff: StateDiff
-    migration_action: MigrationAction = "skip"
-    purge_removed_configs: bool = False
 
 
 def _ask(question: questionary.Question):
@@ -110,7 +122,8 @@ def _prompt_vpn_mode(existing: StackState | None) -> bool:
             "Choose your installation mode:",
             choices=[
                 Choice(
-                    "Standard *arr Stack (No VPN — classic setup)",
+                    "Standard *arr Stack (No VPN — for testing or Usenet-only; "
+                    "torrents & indexers see your home IP)",
                     value="standard",
                 ),
                 Choice(
@@ -180,20 +193,23 @@ def _prompt_vpn_config(
     )
 
     # Which apps to route through Gluetun
-    routable = [a for a in ("qbittorrent", "prowlarr") if a in apps]
+    routable = [a for a in VPN_ROUTABLE_APPS if a in apps]
     if len(routable) == 2:
-        default_route = "both" if ("prowlarr" in prev.routed_apps) else "qbittorrent"
+        # Route both unless an earlier VPN install deliberately left Prowlarr out.
+        kept_prowlarr_out = prev.enabled and "prowlarr" not in prev.routed_apps
+        default_route = "qbittorrent" if kept_prowlarr_out else "both"
         route_choice = _ask(
             questionary.select(
                 "Which apps should route their traffic through the Gluetun VPN tunnel?",
                 choices=[
                     Choice(
-                        "qBittorrent only (Recommended — fastest & standard TRaSH setup)",
-                        value="qbittorrent",
+                        "qBittorrent + Prowlarr (Recommended — tracker sites never see "
+                        "your home IP)",
+                        value="both",
                     ),
                     Choice(
-                        "qBittorrent + Prowlarr (also hides indexer lookups / bypasses ISP blocks)",
-                        value="both",
+                        "qBittorrent only (indexer searches & .torrent downloads use your home IP)",
+                        value="qbittorrent",
                     ),
                 ],
                 default=default_route,
@@ -235,8 +251,7 @@ def _prompt_vpn_config(
                 f"Select VPN protocol for {spec.gluetun_provider.title()}:",
                 choices=[
                     Choice(
-                        f"{p.upper()}"
-                        + (" (Recommended)" if idx == 0 else ""),
+                        f"{p.upper()}" + (" (Recommended)" if idx == 0 else ""),
                         value=p,
                     )
                     for idx, p in enumerate(spec.protocols)
@@ -258,8 +273,14 @@ def _prompt_vpn_config(
             questionary.select(
                 "Which ProtonVPN plan are you using?",
                 choices=[
-                    Choice("Paid plan (Proton VPN Plus / Unlimited — supports P2P & Port Forwarding)", value="paid"),
-                    Choice("Free tier (FREE_ONLY=on — no P2P/torrenting or port forwarding)", value="free"),
+                    Choice(
+                        "Paid plan (Proton VPN Plus / Unlimited — supports P2P & Port Forwarding)",
+                        value="paid",
+                    ),
+                    Choice(
+                        "Free tier (FREE_ONLY=on — no P2P/torrenting or port forwarding)",
+                        value="free",
+                    ),
                 ],
                 default="free" if prev.free_only else "paid",
                 style=_STYLE,
@@ -267,7 +288,11 @@ def _prompt_vpn_config(
         )
         free_only = tier == "free"
 
-    if spec.supports_port_forwarding and vpn_type in spec.port_forwarding_protocols and not free_only:
+    if (
+        spec.supports_port_forwarding
+        and vpn_type in spec.port_forwarding_protocols
+        and not free_only
+    ):
         port_forwarding = _ask(
             questionary.confirm(
                 "Enable Gluetun native VPN Port Forwarding (auto-updates qBittorrent listen port)?",
@@ -283,7 +308,7 @@ def _prompt_vpn_config(
                 default=prev.firewall_vpn_input_ports,
                 validate=lambda v: (
                     True
-                    if not v.strip() or all(p.strip().isdigit() for p in v.split(","))
+                    if not v.strip() or all(is_ascii_digits(p.strip()) for p in v.split(","))
                     else "Enter numeric port(s) separated by commas, or leave empty"
                 ),
                 style=_STYLE,
@@ -377,7 +402,13 @@ def _prompt_vpn_config(
 
     default_subnet = lan_subnet_for_ip(sys_info.primary_ip)
     prev_subnet = prev.outbound_subnets
-    if not prev_subnet or prev_subnet == "192.168.0.0/16,10.0.0.0/8,172.16.0.0/12":
+    # Only a subnet saved with VPN enabled is the user's choice; a fresh or VPN-off state
+    # just carries the schema default, which may not even contain this host's LAN.
+    if (
+        not prev.enabled
+        or not prev_subnet
+        or prev_subnet == "192.168.0.0/16,10.0.0.0/8,172.16.0.0/12"
+    ):
         prev_subnet = default_subnet
 
     return VpnConfig(
@@ -406,7 +437,9 @@ def _prompt_wireguard_credentials(
             questionary.select(
                 "How would you like to provide your NordVPN WireGuard private key?",
                 choices=[
-                    Choice("Fetch automatically from a NordVPN Access Token (easiest)", value="token"),
+                    Choice(
+                        "Fetch automatically from a NordVPN Access Token (easiest)", value="token"
+                    ),
                     Choice("Paste WIREGUARD_PRIVATE_KEY directly", value="manual"),
                 ],
                 style=_STYLE,
@@ -428,9 +461,7 @@ def _prompt_wireguard_credentials(
                     return
                 except Exception as exc:
                     console.print(f"[red]Failed to fetch key from NordVPN API:[/red] {exc}")
-                    retry = _ask(
-                        questionary.confirm("Try again?", default=True, style=_STYLE)
-                    )
+                    retry = _ask(questionary.confirm("Try again?", default=True, style=_STYLE))
                     if not retry:
                         break
 
@@ -441,7 +472,9 @@ def _prompt_wireguard_credentials(
                 "How would you like to enter WireGuard settings?",
                 choices=[
                     Choice("Paste Private Key / fields manually", value="manual"),
-                    Choice("Import from a downloaded WireGuard .conf file on this server", value="file"),
+                    Choice(
+                        "Import from a downloaded WireGuard .conf file on this server", value="file"
+                    ),
                 ],
                 default="file" if spec.wg_needs_endpoint else "manual",
                 style=_STYLE,
@@ -483,34 +516,47 @@ def _prompt_wireguard_credentials(
             secrets.vpn_wireguard_addresses = _ask(
                 questionary.text(
                     "WireGuard Address CIDR (e.g. 10.64.0.2/32 from your .conf):",
-                    validate=lambda v: True if "/" in v.strip() else "Include CIDR mask (e.g. 10.64.0.2/32)",
+                    validate=lambda v: (
+                        True if "/" in v.strip() else "Include CIDR mask (e.g. 10.64.0.2/32)"
+                    ),
                     style=_STYLE,
                 )
             ).strip()
 
     if spec.wg_needs_endpoint:
-        secrets.vpn_wireguard_public_key = parsed.get("public_key") or _ask(
-            questionary.text(
-                "WireGuard Server Public Key:",
-                validate=lambda v: True if v.strip() else "Public key cannot be empty",
-                style=_STYLE,
-            )
-        ).strip()
-        secrets.vpn_wireguard_endpoint_ip = parsed.get("endpoint_ip") or _ask(
-            questionary.text(
-                "WireGuard Server Endpoint IP (numeric IP, e.g. 198.51.100.1):",
-                validate=lambda v: True if v.strip() else "Endpoint IP cannot be empty",
-                style=_STYLE,
-            )
-        ).strip()
-        secrets.vpn_wireguard_endpoint_port = parsed.get("endpoint_port") or _ask(
-            questionary.text(
-                "WireGuard Server Endpoint Port:",
-                default="51820",
-                validate=lambda v: True if v.strip().isdigit() else "Enter a numeric port",
-                style=_STYLE,
-            )
-        ).strip()
+        secrets.vpn_wireguard_public_key = (
+            parsed.get("public_key")
+            or _ask(
+                questionary.text(
+                    "WireGuard Server Public Key:",
+                    validate=lambda v: True if v.strip() else "Public key cannot be empty",
+                    style=_STYLE,
+                )
+            ).strip()
+        )
+        secrets.vpn_wireguard_endpoint_ip = (
+            parsed.get("endpoint_ip")
+            or _ask(
+                questionary.text(
+                    "WireGuard Server Endpoint IP (numeric IP, e.g. 198.51.100.1):",
+                    validate=lambda v: True if v.strip() else "Endpoint IP cannot be empty",
+                    style=_STYLE,
+                )
+            ).strip()
+        )
+        secrets.vpn_wireguard_endpoint_port = (
+            parsed.get("endpoint_port")
+            or _ask(
+                questionary.text(
+                    "WireGuard Server Endpoint Port:",
+                    default="51820",
+                    validate=lambda v: (
+                        True if is_ascii_digits(v.strip()) else "Enter a numeric port"
+                    ),
+                    style=_STYLE,
+                )
+            ).strip()
+        )
 
     if spec.wg_optional_preshared_key:
         if parsed.get("preshared_key"):
@@ -592,9 +638,7 @@ def _prompt_nas_storage(
                         style=_STYLE,
                     )
                 ).strip()
-                secrets.smb_password = _ask(
-                    questionary.password("SMB password:", style=_STYLE)
-                )
+                secrets.smb_password = _ask(questionary.password("SMB password:", style=_STYLE))
                 with console.status(f"Scanning SMB shares on {host} as {smb_username}..."):
                     smb_shares, smb_err = discover_smb_shares(
                         host,
@@ -611,15 +655,9 @@ def _prompt_nas_storage(
                     console.print(f"[yellow]![/yellow] SMB scan failed: {smb_err}")
 
         # Let user choose from discovered shares OR enter manually
-        share_choices: list[Choice] = [
-            Choice(title=s.display_label, value=s) for s in discovered
-        ]
-        share_choices.append(
-            Choice(title="Enter share path manually...", value="MANUAL")
-        )
-        share_choices.append(
-            Choice(title="Re-scan / enter a different NAS IP", value="RESCAN")
-        )
+        share_choices: list[Choice] = [Choice(title=s.display_label, value=s) for s in discovered]
+        share_choices.append(Choice(title="Enter share path manually...", value="MANUAL"))
+        share_choices.append(Choice(title="Re-scan / enter a different NAS IP", value="RESCAN"))
 
         picked = _ask(
             questionary.select(
@@ -673,30 +711,35 @@ def _prompt_nas_storage(
                         style=_STYLE,
                     )
                 ).strip()
-                secrets.smb_password = _ask(
-                    questionary.password("SMB password:", style=_STYLE)
-                )
+                secrets.smb_password = _ask(questionary.password("SMB password:", style=_STYLE))
 
-        default_mp = (
-            existing_nas.mount_point if existing_nas else str(DEFAULT_NAS_MOUNT_POINT)
-        )
+        default_mp = existing_nas.mount_point if existing_nas else str(DEFAULT_NAS_MOUNT_POINT)
         mount_point = _ask(
             questionary.text(
                 "Local mount point on this Ubuntu server:",
                 default=default_mp,
-                validate=lambda v: True if v.strip().startswith("/") else "Use an absolute path",
+                validate=validate_host_dir,
                 style=_STYLE,
             )
         ).strip()
 
         default_sub = existing_nas.subfolder if existing_nas else ""
-        subfolder = _ask(
-            questionary.text(
-                "Optional subfolder inside the NAS share (leave empty to use share root):",
-                default=default_sub,
-                style=_STYLE,
+        subfolder = (
+            _ask(
+                questionary.text(
+                    "Optional subfolder inside the NAS share (leave empty to use share root):",
+                    default=default_sub,
+                    validate=lambda v: (
+                        "Subfolder must stay inside the share (no '..')"
+                        if has_parent_segment(v)
+                        else True
+                    ),
+                    style=_STYLE,
+                )
             )
-        ).strip().strip("/")
+            .strip()
+            .strip("/")
+        )
 
         return NasConfig(
             protocol=selected_share.protocol,
@@ -736,12 +779,12 @@ def _prompt_storage(
     )
 
     if mode == "local":
-        default_local = prev.local_path or str(DEFAULT_LOCAL_MEDIA_DIR)
+        default_local = prev.local_path or str(default_host_dir(DEFAULT_LOCAL_MEDIA_DIR, "media"))
         local_path = _ask(
             questionary.text(
                 "Enter the local folder path for media & downloads:",
                 default=default_local,
-                validate=lambda v: True if v.strip().startswith("/") else "Use an absolute path",
+                validate=validate_host_dir,
                 style=_STYLE,
             )
         ).strip()
@@ -757,9 +800,7 @@ def _prompt_storage(
     nas_cfg = _prompt_nas_storage(prev.nas, secrets, console)
 
     incomplete_mode = prev.sabnzbd_incomplete_mode
-    local_inc_path = prev.sabnzbd_local_incomplete_path or str(
-        DEFAULT_LOCAL_INCOMPLETE_DIR
-    )
+    local_inc_path = prev.sabnzbd_local_incomplete_path or str(DEFAULT_LOCAL_INCOMPLETE_DIR)
     if "sabnzbd" in apps:
         incomplete_mode = _ask(
             questionary.select(
@@ -783,7 +824,7 @@ def _prompt_storage(
                 questionary.text(
                     "Local SSD folder for SABnzbd incomplete downloads:",
                     default=local_inc_path,
-                    validate=lambda v: True if v.strip().startswith("/") else "Use an absolute path",
+                    validate=validate_host_dir,
                     style=_STYLE,
                 )
             ).strip()
@@ -795,6 +836,69 @@ def _prompt_storage(
         sabnzbd_incomplete_mode=incomplete_mode,
         sabnzbd_local_incomplete_path=local_inc_path,
     )
+
+
+def _prompt_apps_leaving_vpn(
+    apps_leaving_vpn: list[str],
+    existing: StackState,
+    secrets: RuntimeSecrets,
+    console: Console,
+) -> bool:
+    """Warn that apps are leaving the VPN; return True to stop all torrents first.
+
+    Raises KeyboardInterrupt when the user cancels to keep the VPN.
+    """
+    lines = ["[bold yellow]These apps will stop using the VPN:[/bold yellow]"]
+    if "qbittorrent" in apps_leaving_vpn:
+        lines.append(
+            "• [bold]qBittorrent[/bold]: every active or seeding torrent resumes on restart "
+            "and announces your [bold]home IP[/bold] to trackers and peers."
+        )
+    if "prowlarr" in apps_leaving_vpn:
+        lines.append(
+            "• [bold]Prowlarr[/bold] (and FlareSolverr): indexer searches and .torrent "
+            "downloads will come from your [bold]home IP[/bold]."
+        )
+    console.print(Panel.fit("\n".join(lines), border_style="yellow"))
+
+    if "qbittorrent" not in apps_leaving_vpn:
+        if not _ask(questionary.confirm("Continue without the VPN?", default=True, style=_STYLE)):
+            raise KeyboardInterrupt("Kept the VPN; nothing was changed.")
+        return False
+
+    action = _ask(
+        questionary.select(
+            "What should happen to your torrents before qBittorrent leaves the VPN?",
+            choices=[
+                Choice(
+                    "Stop all torrents first (Recommended — they stay stopped until you "
+                    "resume them in qBittorrent)",
+                    value="stop",
+                ),
+                Choice(
+                    "Keep them running (fine for a test install with nothing sensitive)",
+                    value="keep",
+                ),
+                Choice("Cancel — keep the VPN and change nothing", value="cancel"),
+            ],
+            default="stop",
+            style=_STYLE,
+        )
+    )
+    if action == "cancel":
+        raise KeyboardInterrupt("Kept the VPN; nothing was changed.")
+    if action == "keep":
+        return False
+    # The password set earlier in this run is not active yet, so ask for the current one.
+    secrets.qbittorrent_current_password = _ask(
+        questionary.password(
+            f"Current qBittorrent Web UI password for '{existing.admin_username}' "
+            "(needed to stop the torrents):",
+            validate=lambda v: True if v else "Password cannot be empty",
+            style=_STYLE,
+        )
+    )
+    return True
 
 
 def _render_summary(
@@ -812,7 +916,10 @@ def _render_summary(
     table.add_row("Host", f"{sys_info.os_pretty_name} ({sys_info.primary_ip})")
     table.add_row("Selected Apps", ", ".join(APP_REGISTRY[a].name for a in state.apps))
     if state.vpn.enabled:
-        routed = ", ".join(APP_REGISTRY[a].name for a in state.vpn.routed_apps if a in state.apps) or "None"
+        routed = (
+            ", ".join(APP_REGISTRY[a].name for a in state.vpn.routed_apps if a in state.apps)
+            or "None"
+        )
         loc = state.vpn.server_countries or state.vpn.server_regions or "Auto"
         pf_note = ", Port Forwarding=ON" if state.vpn.port_forwarding else ""
         free_note = ", Free tier" if state.vpn.free_only else ""
@@ -823,6 +930,16 @@ def _render_summary(
         )
     else:
         table.add_row("VPN Kill-Switch (Gluetun)", "Disabled (Standard mode)")
+    if diff.apps_leaving_vpn:
+        leaving = ", ".join(APP_REGISTRY[a].name for a in diff.apps_leaving_vpn)
+        table.add_row("Leaving the VPN", f"[yellow]{leaving} (home IP from now on)[/yellow]")
+    if "qbittorrent" in diff.apps_leaving_vpn:
+        table.add_row(
+            "Torrents",
+            "[green]Stopped before the switch[/green]"
+            if result.stop_torrents_before_vpn_off
+            else "[yellow]Kept running (will resume on your home IP)[/yellow]",
+        )
     if diff.added_apps and not diff.is_first_install:
         table.add_row("Apps to Add", f"[green]{', '.join(diff.added_apps)}[/green]")
     if diff.removed_apps:
@@ -852,18 +969,40 @@ def _render_summary(
             f"{diff.old_media_root} → {diff.new_media_root} (action: {result.migration_action})",
         )
 
-    table.add_row("User / Permissions", f"{state.username} (PUID={state.puid}, PGID={state.pgid}, UMASK=002)")
+    table.add_row(
+        "User / Permissions", f"{state.username} (PUID={state.puid}, PGID={state.pgid}, UMASK=002)"
+    )
     auth_desc = (
         f"{state.admin_username} / •••••••• (applied to all selected web apps)"
         if result.secrets.admin_password
         else f"{state.admin_username} (preserving existing passwords)"
     )
     table.add_row("Web UI Login", auth_desc)
+    if "homepage" in state.apps:
+        table.add_row(
+            "Homepage Login",
+            f"{state.homepage_username} / ••••••••"
+            if result.secrets.homepage_password
+            else f"{state.homepage_username} (keeping the saved password)",
+        )
+    if state.public_access.enabled:
+        table.add_row(
+            "Public Domain",
+            f"{state.public_access.scheme}://<app>.{state.public_access.domain} "
+            f"(nginx config: {NGINX_EXAMPLE_FILE})",
+        )
     table.add_row("Timezone", state.timezone)
     if "recyclarr" in state.apps and ("radarr" in state.apps or "sonarr" in state.apps):
-        table.add_row("TRaSH Preset (Recyclarr)", RECYCLARR_PRESETS.get(state.recyclarr_preset, state.recyclarr_preset))
+        table.add_row(
+            "TRaSH Preset (Recyclarr)",
+            RECYCLARR_PRESETS.get(state.recyclarr_preset, state.recyclarr_preset),
+        )
     if "jellyfin" in state.apps:
-        hw = "Enabled (/dev/dri)" if state.jellyfin_hw_transcoding and sys_info.has_dri else "Disabled"
+        hw = (
+            "Enabled (/dev/dri)"
+            if state.jellyfin_hw_transcoding and sys_info.has_dri
+            else "Disabled"
+        )
         table.add_row("Jellyfin HW Transcoding", hw)
     if result.secrets.usenet_host:
         ssl_tag = "SSL" if result.secrets.usenet_ssl else "plain"
@@ -943,7 +1082,9 @@ def _prompt_indexers(apps: list[str], secrets: RuntimeSecrets) -> None:
             base_url = _ask(
                 questionary.text(
                     f"Base URL for {custom_name} (e.g. https://api.example.com):",
-                    validate=lambda v: True if v.strip().startswith("http") else "Enter a valid http(s) URL",
+                    validate=lambda v: (
+                        True if v.strip().startswith("http") else "Enter a valid http(s) URL"
+                    ),
                     style=_STYLE,
                 )
             ).strip()
@@ -1064,6 +1205,112 @@ def _prompt_unified_credentials(
         print("Passwords did not match. Please try again.")
 
 
+def _prompt_homepage_credentials(
+    existing: StackState | None,
+    apps: list[str],
+    secrets: RuntimeSecrets,
+    admin_username: str,
+    *,
+    caddyfile: Path = HOMEPAGE_CADDYFILE,
+) -> str:
+    """Ask for the Homepage dashboard login, which must differ from the stack admin login.
+
+    Returns the dashboard username. A saved login can be kept on re-runs, unless its user
+    now clashes with the admin user.
+    """
+    saved_user = caddyfile_username(caddyfile)
+    default_user = (
+        existing.homepage_username
+        if existing and existing.homepage_username
+        else default_homepage_username(admin_username)
+    )
+    if "homepage" not in apps:
+        return default_user
+    if validate_homepage_username(default_user, admin_username):
+        default_user = default_homepage_username(admin_username)
+
+    if saved_user and validate_homepage_username(saved_user, admin_username) is None:
+        keep = _ask(
+            questionary.confirm(
+                f"Keep the Homepage dashboard login for '{saved_user}'?",
+                default=True,
+                style=_STYLE,
+            )
+        )
+        if keep:
+            return saved_user
+
+    print(
+        "Homepage shows your API keys and stack status, so it gets its own login, "
+        "separate from the *arr admin login."
+    )
+    username = _ask(
+        questionary.text(
+            "Choose a Homepage dashboard username:",
+            default=default_user,
+            validate=lambda v: validate_homepage_username(v.strip(), admin_username) or True,
+            style=_STYLE,
+        )
+    ).strip()
+
+    while True:
+        password = _ask(
+            questionary.password(
+                "Choose a Homepage dashboard password:",
+                validate=lambda v: validate_homepage_password(v, secrets.admin_password) or True,
+                style=_STYLE,
+            )
+        )
+        confirm = _ask(questionary.password("Confirm Homepage dashboard password:", style=_STYLE))
+        if password == confirm:
+            secrets.homepage_username = username
+            secrets.homepage_password = password
+            return username
+        print("Passwords did not match. Please try again.")
+
+
+def _prompt_public_access(existing: StackState | None, apps: list[str]) -> PublicAccessConfig:
+    """Optionally set a domain so each web app is reached at <app>.<domain> via a reverse proxy."""
+    current = existing.public_access if existing else PublicAccessConfig()
+    if not any(app_id in apps for app_id in PUBLIC_WEB_APPS):
+        return current
+    use_domain = _ask(
+        questionary.confirm(
+            "Reach the apps through your own domain behind a reverse proxy such as nginx "
+            "(e.g. sonarr.example.com)?",
+            default=current.enabled,
+            style=_STYLE,
+        )
+    )
+    if not use_domain:
+        return PublicAccessConfig()
+    domain = normalize_domain(
+        _ask(
+            questionary.text(
+                "Base domain (each app gets <app>.<domain>, e.g. home.example.com):",
+                default=current.domain,
+                validate=lambda v: validate_domain(normalize_domain(v)) or True,
+                style=_STYLE,
+            )
+        )
+    )
+    scheme = _ask(
+        questionary.select(
+            "Will the reverse proxy serve HTTP or HTTPS?",
+            choices=[
+                Choice(
+                    title="HTTP (trusted home network only: logins are sent unencrypted)",
+                    value="http",
+                ),
+                Choice(title="HTTPS (certificates on the proxy, e.g. certbot)", value="https"),
+            ],
+            default=current.scheme,
+            style=_STYLE,
+        )
+    )
+    return PublicAccessConfig(domain=domain, scheme=scheme)
+
+
 def run_wizard(
     sys_info: SystemInfo,
     existing: StackState | None,
@@ -1101,6 +1348,7 @@ def run_wizard(
 
     # 4. Unified Web UI credentials upfront for ALL selected apps
     admin_username = _prompt_unified_credentials(existing, apps, secrets)
+    homepage_username = _prompt_homepage_credentials(existing, apps, secrets, admin_username)
 
     # 5. Storage & NAS discovery
     storage = _prompt_storage(existing, apps, secrets, console)
@@ -1112,8 +1360,7 @@ def run_wizard(
             questionary.select(
                 "Choose a TRaSH Guides quality profile preset for Recyclarr:",
                 choices=[
-                    Choice(title=label, value=key)
-                    for key, label in RECYCLARR_PRESETS.items()
+                    Choice(title=label, value=key) for key, label in RECYCLARR_PRESETS.items()
                 ],
                 default=recyclarr_preset,
                 style=_STYLE,
@@ -1122,13 +1369,16 @@ def run_wizard(
 
     # 5. System preferences
     default_tz = existing.timezone if existing else sys_info.timezone
-    timezone = _ask(
-        questionary.text(
-            "Timezone (e.g. Europe/London, America/New_York, Etc/UTC):",
-            default=default_tz,
-            style=_STYLE,
-        )
-    ).strip() or "Etc/UTC"
+    timezone = (
+        _ask(
+            questionary.text(
+                "Timezone (e.g. Europe/London, America/New_York, Etc/UTC):",
+                default=default_tz,
+                style=_STYLE,
+            )
+        ).strip()
+        or "Etc/UTC"
+    )
 
     hw_transcoding = existing.jellyfin_hw_transcoding if existing else sys_info.has_dri
     if "jellyfin" in apps and sys_info.has_dri:
@@ -1139,6 +1389,8 @@ def run_wizard(
                 style=_STYLE,
             )
         )
+
+    public_access = _prompt_public_access(existing, apps)
 
     # 6. Optional SABnzbd Usenet server setup (available on both fresh installs & re-runs)
     if "sabnzbd" in apps:
@@ -1161,20 +1413,18 @@ def run_wizard(
             port_str = _ask(
                 questionary.text("Usenet server port:", default="563", style=_STYLE)
             ).strip()
-            secrets.usenet_port = int(port_str) if port_str.isdigit() else 563
+            secrets.usenet_port = int(port_str) if is_ascii_digits(port_str) else 563
             secrets.usenet_ssl = _ask(
                 questionary.confirm("Use SSL/TLS?", default=True, style=_STYLE)
             )
             secrets.usenet_username = _ask(
                 questionary.text("Usenet username:", style=_STYLE)
             ).strip()
-            secrets.usenet_password = _ask(
-                questionary.password("Usenet password:", style=_STYLE)
-            )
+            secrets.usenet_password = _ask(questionary.password("Usenet password:", style=_STYLE))
             conn_str = _ask(
                 questionary.text("Max connections:", default="20", style=_STYLE)
             ).strip()
-            secrets.usenet_connections = int(conn_str) if conn_str.isdigit() else 20
+            secrets.usenet_connections = int(conn_str) if is_ascii_digits(conn_str) else 20
 
     # 7. Optional Prowlarr Usenet & Torrent indexers (e.g. NZBgeek, YTS, etc.)
     _prompt_indexers(apps, secrets)
@@ -1187,6 +1437,8 @@ def run_wizard(
         pgid=existing.pgid if existing else sys_info.default_gid,
         username=existing.username if existing else sys_info.default_user,
         admin_username=admin_username,
+        homepage_username=homepage_username,
+        public_access=public_access,
         timezone=timezone,
         recyclarr_preset=recyclarr_preset,
         jellyfin_hw_transcoding=hw_transcoding and sys_info.has_dri,
@@ -1228,7 +1480,12 @@ def run_wizard(
                 )
             )
 
-    # 8. Confirm handling of removed apps
+    # 8. Apps leaving the VPN: warn, and offer to stop torrents so none resume on the home IP
+    stop_torrents = False
+    if existing is not None and diff.apps_leaving_vpn:
+        stop_torrents = _prompt_apps_leaving_vpn(diff.apps_leaving_vpn, existing, secrets, console)
+
+    # 9. Confirm handling of removed apps
     purge_removed = False
     if diff.removed_apps:
         purge_removed = _ask(
@@ -1246,6 +1503,7 @@ def run_wizard(
         diff=diff,
         migration_action=migration_action,
         purge_removed_configs=purge_removed,
+        stop_torrents_before_vpn_off=stop_torrents,
     )
 
     _render_summary(result, sys_info, console)

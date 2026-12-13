@@ -13,24 +13,51 @@ from rich.console import Console
 from arr_installer.configurators.base import wait_for_http
 from arr_installer.configurators.bazarr import configure_bazarr
 from arr_installer.configurators.homepage import configure_homepage
+from arr_installer.configurators.homepage_auth import (
+    default_homepage_username,
+    write_homepage_auth,
+)
 from arr_installer.configurators.jellyfin import configure_jellyfin
 from arr_installer.configurators.lidarr import configure_lidarr
 from arr_installer.configurators.prowlarr import configure_prowlarr
-from arr_installer.configurators.qbittorrent import configure_qbittorrent
+from arr_installer.configurators.qbittorrent import configure_qbittorrent, stop_all_torrents
 from arr_installer.configurators.radarr import configure_radarr
 from arr_installer.configurators.recyclarr import configure_recyclarr
 from arr_installer.configurators.sabnzbd import configure_sabnzbd
 from arr_installer.configurators.sonarr import configure_sonarr
-from arr_installer.constants import CONFIG_DIR, GLUETUN_ENV_FILE
-from arr_installer.docker.compose import compose_down, compose_up, write_compose_files
+from arr_installer.constants import (
+    CONFIG_DIR,
+    GLUETUN_ENV_FILE,
+    HOMEPAGE_AUTH_DIR,
+    LEGACY_GLUETUN_ENV_FILE,
+    STACK_DIR,
+    VPN_ROUTABLE_APPS,
+)
+from arr_installer.docker.compose import (
+    compose_down,
+    compose_up,
+    flaresolverr_internal_url,
+    flaresolverr_routes_via_vpn,
+    write_compose_files,
+)
 from arr_installer.docker.vpn import (
     build_gluetun_secret_env,
     install_custom_openvpn_config,
+    migrate_legacy_gluetun_env_file,
     write_gluetun_env_file,
 )
 from arr_installer.models import IndexerSpec, MigrationAction, RuntimeSecrets, StackState
+from arr_installer.parsing import is_ascii_digits
+from arr_installer.paths import (
+    STACK_DIR_ENV_VAR,
+    read_stack_dir_pointer,
+    validate_stack_dir,
+    write_stack_dir_pointer,
+)
+from arr_installer.public_access import app_url, write_nginx_example
 from arr_installer.state import diff_states, load_state, save_state
 from arr_installer.system.nas import apply_nas_mount
+from arr_installer.system.snap_docker import ensure_snap_docker_can_see
 from arr_installer.system.storage import ensure_trash_directories, migrate_storage_data
 from arr_installer.system.ubuntu import (
     detect_system_info,
@@ -68,10 +95,19 @@ def _load_non_interactive(
         or state.vpn.outbound_subnets == "192.168.0.0/16,10.0.0.0/8,172.16.0.0/12"
     ):
         state.vpn.outbound_subnets = lan_subnet_for_ip(sys_info.primary_ip)
+    if state.vpn.enabled and "routed_apps" not in raw.get("vpn", {}):
+        # Same default as the wizard: Prowlarr too, so trackers never see the home IP.
+        state.vpn.routed_apps = [a for a in VPN_ROUTABLE_APPS if a in state.apps]
 
     secrets_raw = raw.get("secrets", {})
     admin_user = secrets_raw.get("admin_username") or state.admin_username or "admin"
     state.admin_username = admin_user
+    if secrets_raw.get("homepage_username"):
+        state.homepage_username = secrets_raw["homepage_username"]
+    elif "homepage_username" not in raw:
+        state.homepage_username = (
+            existing.homepage_username if existing else default_homepage_username(admin_user)
+        )
     indexers = [
         IndexerSpec(
             schema_name=item["schema_name"],
@@ -85,6 +121,8 @@ def _load_non_interactive(
     secrets = RuntimeSecrets(
         admin_username=admin_user,
         admin_password=secrets_raw.get("admin_password", ""),
+        homepage_username=state.homepage_username,
+        homepage_password=secrets_raw.get("homepage_password", ""),
         smb_password=secrets_raw.get("smb_password", ""),
         jellyfin_username=secrets_raw.get("jellyfin_username", ""),
         jellyfin_password=secrets_raw.get("jellyfin_password", ""),
@@ -104,6 +142,7 @@ def _load_non_interactive(
         vpn_openvpn_user=secrets_raw.get("vpn_openvpn_user", ""),
         vpn_openvpn_password=secrets_raw.get("vpn_openvpn_password", ""),
         vpn_custom_openvpn_src=secrets_raw.get("vpn_custom_openvpn_src", ""),
+        qbittorrent_current_password=secrets_raw.get("qbittorrent_current_password", ""),
     )
     migration_action: MigrationAction = raw.get("migration_action", "copy_keep")
     purge_removed = bool(raw.get("purge_removed_configs", False))
@@ -114,6 +153,59 @@ def _load_non_interactive(
         diff=diff,
         migration_action=migration_action,
         purge_removed_configs=purge_removed,
+        # Unattended runs stop torrents unless the config file says otherwise.
+        stop_torrents_before_vpn_off=bool(raw.get("stop_torrents_before_vpn_off", True)),
+    )
+
+
+def _host_paths(state: StackState) -> dict[str, str | Path]:
+    """Host folders the containers bind-mount or read, labelled for error messages."""
+    paths: dict[str, str | Path] = {
+        "Stack directory": STACK_DIR,
+        "Media folder": state.storage.media_root,
+    }
+    if state.storage.mode == "nas" and state.storage.sabnzbd_incomplete_mode == "local_ssd":
+        paths["SABnzbd incomplete folder"] = state.storage.sabnzbd_local_incomplete_path
+    return paths
+
+
+def _stop_torrents_leaving_vpn(
+    result: WizardResult,
+    existing: StackState | None,
+    console: Console,
+    *,
+    dry_run: bool,
+) -> None:
+    """Stop every torrent while qBittorrent is still behind the VPN, before it leaves it.
+
+    Runs before anything in the stack changes, so a failure leaves the VPN setup intact.
+    """
+    if existing is None or "qbittorrent" not in result.diff.apps_leaving_vpn:
+        return
+    if not result.stop_torrents_before_vpn_off:
+        console.print(
+            "[bold yellow]![/bold yellow] qBittorrent is leaving the VPN with its torrents "
+            "running: they resume from your home IP."
+        )
+        return
+    if dry_run:
+        console.print("[dim]Would stop all qBittorrent torrents before leaving the VPN.[/dim]")
+        return
+    secrets = result.secrets
+    try:
+        stop_all_torrents(
+            existing.admin_username,
+            [secrets.qbittorrent_current_password, secrets.admin_password],
+        )
+    except RuntimeError as exc:
+        raise RuntimeError(
+            f"{exc}\nNothing was changed and qBittorrent is still behind the VPN. "
+            "Stop the torrents in qBittorrent's Web UI and re-run, or re-run and choose "
+            "to keep them running."
+        ) from exc
+    console.print(
+        "[green]✓[/green] Stopped all torrents before leaving the VPN; "
+        "resume them in qBittorrent when you're ready."
     )
 
 
@@ -130,6 +222,8 @@ def execute_deployment(
     diff = result.diff
 
     console.rule("[bold cyan]Phase 1: System Prerequisites & Docker[/bold cyan]")
+    # Before any change: snap Docker silently sees empty folders outside /home, /media, /mnt.
+    ensure_snap_docker_can_see(_host_paths(state))
     ensure_system_packages(console, dry_run=dry_run)
     ensure_docker_installed(
         console,
@@ -141,6 +235,7 @@ def execute_deployment(
         state.docker_gid = get_docker_gid()
 
     console.rule("[bold cyan]Phase 2: Storage, NAS Mounts & TRaSH Directories[/bold cyan]")
+    _stop_torrents_leaving_vpn(result, existing, console, dry_run=dry_run)
     if diff.needs_stack_stop_before_storage or (not diff.is_first_install and diff.vpn_changed):
         compose_down(console, dry_run=dry_run)
 
@@ -188,8 +283,15 @@ def execute_deployment(
                     f"Gluetun VPN credentials file {GLUETUN_ENV_FILE} does not exist. "
                     "Re-run and enter your VPN credentials."
                 )
-    elif not dry_run and GLUETUN_ENV_FILE.exists():
+    elif not dry_run:
         GLUETUN_ENV_FILE.unlink(missing_ok=True)
+        LEGACY_GLUETUN_ENV_FILE.unlink(missing_ok=True)
+
+    if "homepage" in state.apps:
+        # The proxy mounts this file: it must exist before the stack starts.
+        write_homepage_auth(state, result.secrets, console, dry_run=dry_run)
+
+    write_nginx_example(state, console, upstream_host=sys_info.primary_ip, dry_run=dry_run)
 
     write_compose_files(state, console, dry_run=dry_run)
     compose_up(console, pull=True, dry_run=dry_run)
@@ -201,6 +303,9 @@ def execute_deployment(
             if cfg.exists():
                 shutil.rmtree(cfg)
                 console.print(f"[dim]Removed config directory {cfg}[/dim]")
+            if app_id == "homepage" and HOMEPAGE_AUTH_DIR.exists():
+                shutil.rmtree(HOMEPAGE_AUTH_DIR)
+                console.print(f"[dim]Removed config directory {HOMEPAGE_AUTH_DIR}[/dim]")
 
     if dry_run:
         console.print("\n[bold green]Dry-run completed without making system changes.[/bold green]")
@@ -228,14 +333,12 @@ def execute_deployment(
     qbit_via_vpn = state.vpn.routes_app("qbittorrent")
     qbit_host = "gluetun" if qbit_via_vpn else "qbittorrent"
     prowlarr_internal_url = (
-        "http://gluetun:9696"
-        if state.vpn.routes_app("prowlarr")
-        else "http://prowlarr:9696"
+        "http://gluetun:9696" if state.vpn.routes_app("prowlarr") else "http://prowlarr:9696"
     )
     static_qbit_port: int | None = None
     if state.vpn.firewall_vpn_input_ports:
         first_port = state.vpn.firewall_vpn_input_ports.split(",")[0].strip()
-        if first_port.isdigit():
+        if is_ascii_digits(first_port):
             static_qbit_port = int(first_port)
 
     if "qbittorrent" in state.apps:
@@ -284,9 +387,14 @@ def execute_deployment(
             console=console,
         )
 
+    flaresolverr_url: str | None = None
     if "flaresolverr" in state.apps:
+        flaresolverr_url = flaresolverr_internal_url(state)
         wait_for_http("http://127.0.0.1:8191/health", timeout=60.0)
-        console.print("[green]✓[/green] FlareSolverr ready on [cyan]http://flaresolverr:8191[/cyan].")
+        via = " (via Gluetun VPN)" if flaresolverr_routes_via_vpn(state) else ""
+        console.print(
+            f"[green]✓[/green] FlareSolverr ready on [cyan]{flaresolverr_url}[/cyan]{via}."
+        )
 
     if "prowlarr" in state.apps:
         arr_keys["prowlarr"] = configure_prowlarr(
@@ -295,7 +403,7 @@ def execute_deployment(
             admin_creds=admin_creds,
             indexers=result.secrets.indexers,
             prowlarr_internal_url=prowlarr_internal_url,
-            flaresolverr_url="http://flaresolverr:8191" if "flaresolverr" in state.apps else None,
+            flaresolverr_url=flaresolverr_url,
             console=console,
         )
 
@@ -327,7 +435,7 @@ def execute_deployment(
         wait_for_http("http://127.0.0.1:5055/api/v1/status", timeout=90.0)
         console.print(
             "[green]✓[/green] Seerr ready (sign in with Jellyfin at "
-            f"[cyan]http://{sys_info.primary_ip}:5055[/cyan] using [bold]http://jellyfin:8096[/bold])."
+            f"[cyan]{app_url(state, 'seerr', sys_info.primary_ip)}[/cyan] using [bold]http://jellyfin:8096[/bold])."
         )
 
     if "homepage" in state.apps:
@@ -342,6 +450,7 @@ def execute_deployment(
         )
 
     save_state(state)
+    write_stack_dir_pointer(STACK_DIR)
 
     console.rule("[bold cyan]Phase 5: Verification[/bold cyan]")
     report = run_verification(state, primary_ip=sys_info.primary_ip, console=console)
@@ -351,7 +460,10 @@ def execute_deployment(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="arr-installer",
-        description="Guided TRaSH-Guides *arr stack installer & configurator for Ubuntu Server",
+        description=(
+            "Guided TRaSH-Guides *arr stack installer & configurator for Ubuntu Server "
+            "and derivatives such as Pop!_OS"
+        ),
     )
     parser.add_argument(
         "--dry-run",
@@ -364,11 +476,53 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Run non-interactively using a JSON configuration file",
     )
+    parser.add_argument(
+        "--stack-dir",
+        default=None,
+        help=(
+            "Install directory for the stack, absolute or relative to the current directory "
+            f"(default: ${STACK_DIR_ENV_VAR}, else the directory of the last install, "
+            "else /opt/arr-stack)"
+        ),
+    )
     args = parser.parse_args(argv)
 
     console = Console()
+    if args.stack_dir is not None:
+        try:
+            requested = validate_stack_dir(args.stack_dir, base=Path.cwd())
+        except ValueError as exc:
+            parser.error(f"--stack-dir: {exc}")
+        if requested != STACK_DIR:
+            # Paths were bound when the package was imported; only the entry point can apply it.
+            console.print(
+                f"[bold red]Error:[/bold red] --stack-dir {requested} was given after the "
+                f"installer loaded with {STACK_DIR}. Run it through the `arr-installer` command."
+            )
+            return 2
+
+    previous = read_stack_dir_pointer()
+    if previous is not None and previous != STACK_DIR and (previous / "state.json").exists():
+        console.print(
+            f"[yellow]Warning:[/yellow] an existing stack is installed in [cyan]{previous}[/cyan], "
+            f"but this run uses [cyan]{STACK_DIR}[/cyan]. Its settings will not be reused, and "
+            "its containers share names with the new stack. Stop it first with "
+            f"[bold]docker compose down[/bold] in {previous}, or pass --stack-dir {previous}."
+        )
+    console.print(f"Stack directory: [cyan]{STACK_DIR}[/cyan]")
+
     try:
         sys_info = detect_system_info()
+        # Fail before the wizard, not after it and a long image pull.
+        ensure_snap_docker_can_see(
+            {"Stack directory": STACK_DIR},
+            hint="Re-run with --stack-dir <folder>.",
+        )
+        if migrate_legacy_gluetun_env_file(dry_run=args.dry_run):
+            console.print(
+                f"Moved saved Gluetun VPN credentials from {LEGACY_GLUETUN_ENV_FILE} "
+                f"to [cyan]{GLUETUN_ENV_FILE}[/cyan]."
+            )
         existing = load_state()
 
         if args.config:

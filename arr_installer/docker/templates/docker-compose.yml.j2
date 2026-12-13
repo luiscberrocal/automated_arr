@@ -47,13 +47,16 @@ services:
 {% endif %}
     volumes:
       - ${CONFIG_DIR}/gluetun:/gluetun
-{% if qbit_via_vpn or prowlarr_via_vpn %}
+{% if qbit_via_vpn or prowlarr_via_vpn or flaresolverr_via_vpn %}
     ports:
 {% if qbit_via_vpn %}
       - "8081:8081"
 {% endif %}
 {% if prowlarr_via_vpn %}
       - "9696:9696"
+{% endif %}
+{% if flaresolverr_via_vpn %}
+      - "8191:8191"
 {% endif %}
 {% endif %}
     networks:
@@ -273,10 +276,18 @@ services:
     environment:
       - TZ=${TZ}
       - LOG_LEVEL=info
+{% if flaresolverr_via_vpn %}
+    # Routed through Gluetun so Cloudflare sees the same IP as Prowlarr (:8191 published on gluetun)
+    network_mode: "service:gluetun"
+    depends_on:
+      gluetun:
+        condition: service_healthy
+{% else %}
     ports:
       - "8191:8191"
     networks:
       - {{ network }}
+{% endif %}
 {% endif %}
 {% if "homepage" in apps %}
   homepage:
@@ -301,6 +312,20 @@ services:
       - ${CONFIG_DIR}/homepage:/app/config
       - ${MEDIA_ROOT}:/data:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
+    # Not published: only the login proxy below reaches Homepage.
+    expose:
+      - "3000"
+    networks:
+      - {{ network }}
+
+  homepage-auth:
+    image: {{ registry["homepage_auth"].image }}
+    container_name: homepage-auth
+    restart: unless-stopped
+    depends_on:
+      - homepage
+    volumes:
+      - ${CONFIG_DIR}/homepage-auth/Caddyfile:/etc/caddy/Caddyfile:ro
     ports:
       - "3000:3000"
     networks:

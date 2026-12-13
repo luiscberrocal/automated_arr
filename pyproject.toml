@@ -4,32 +4,85 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "arr-installer"
-version = "2.1.4"
+version = "3.0.0"
 description = "Interactive TRaSH-Guides-compliant *arr stack installer, NAS discoverer, and auto-configurator for Ubuntu Server"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "questionary>=2.0.1",
-    "rich>=13.7.0",
-    "httpx>=0.27.0",
-    "PyYAML>=6.0.1",
-    "Jinja2>=3.1.4",
+    "questionary==2.1.1",
+    "rich==15.0.0",
+    "httpx==0.29.0",
+    "PyYAML==6.0.4",
+    "Jinja2==3.1.6",
+    "pydantic==2.14.4",
+    "bcrypt==5.0.0",
 ]
 
-[project.optional-dependencies]
+[dependency-groups]
 dev = [
-    "pytest>=8.0.0",
-    "respx>=0.21.1",
+    "pytest==9.2.0",
+    "respx==0.23.1",
+    "pytest-cov==7.1.0",
+    "ruff==0.17.7",
+    "pyrefly==1.5.3",
+    "bump-my-version==1.8.7",
+    "types-PyYAML==6.0.12.20261206",
+    "hypothesis==6.173.0",
+    "factory-boy==3.3.3",
 ]
 
 [project.scripts]
-arr-installer = "arr_installer.cli:main"
+arr-installer = "arr_installer.entry:main"
+arr-prowlarr-indexers = "arr_installer.configurators.prowlarr_indexers:main"
 
 [tool.setuptools.packages.find]
 include = ["arr_installer*"]
 
 [tool.setuptools.package-data]
-"arr_installer.docker" = ["templates/*.j2"]
+"arr_installer.docker" = ["templates/*.j2", "images.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["arr_installer"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
+precision = 2
+fail_under = 96.5
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["arr_installer", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.pyrefly]
+project-includes = ["arr_installer", "tests"]
+python-version = "3.11"
+
+[tool.bumpversion]
+current_version = "3.0.0"
+commit = false
+tag = false
+tag_name = "v{new_version}"
+allow_dirty = false
+
+[[tool.bumpversion.files]]
+filename = "pyproject.toml"
+regex = true
+search = '^version = "{current_version}"'
+replace = 'version = "{new_version}"'
+
+[[tool.bumpversion.files]]
+filename = "arr_installer/__init__.py"
+search = '__version__ = "{current_version}"'
+replace = '__version__ = "{new_version}"'
