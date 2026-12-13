@@ -100,6 +100,18 @@ sudo /opt/arr-stack/.venv/bin/python -m arr_installer.configurators.prowlarr_ind
 
 Options: `--language` (default `en-US`), `--workers` (indexers tested at once, default 8), `--url` (default `http://127.0.0.1:9696`), `--api-key` (default: read from `<stack>/config/prowlarr/config.xml`). Cloudflare-protected indexers are tagged `flaresolverr` when the installer set up FlareSolverr, so their tests go through it.
 
+## Remove a Stack to Reinstall It
+
+`just clean-stack` stops the stack's containers, deletes its directory (configs, secrets, `state.json`, `.venv`) and, if it is the recorded stack, removes `/etc/arr-stack/stack_dir` and the per-install keys there. Media folders are never touched. It asks you to type the directory name to confirm; `--yes` skips that.
+
+```bash
+just clean-stack                             # the recorded stack directory
+just clean-stack /home/you/arr-stack --yes   # or name it
+sudo ./install.sh --stack-dir /home/you/arr-stack
+```
+
+It refuses a directory that has neither `state.json` nor `docker-compose.yml`. A managed NAS mount in `/etc/fstab` and the Docker `arr-mounts.conf` drop-in are left in place; it prints a note if the fstab block exists.
+
 ## Gluetun VPN Setup & Getting Provider Credentials
 
 When you select **VPN-Protected `*arr` Stack with Gluetun kill-switch** at the start of `sudo ./install.sh`, routed containers (qBittorrent by default, and optionally Prowlarr) share Gluetun's network namespace. If the VPN drops, Gluetun's built-in firewall blocks all traffic automatically.

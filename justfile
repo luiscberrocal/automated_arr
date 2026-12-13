@@ -70,3 +70,50 @@ prowlarr-indexers stack_dir="" *args:
     if [ -z "$dir" ]; then dir="/opt/arr-stack"; fi
     # python -m works on installs made before this command existed (editable install)
     sudo "$dir/.venv/bin/python" -m arr_installer.configurators.prowlarr_indexers --stack-dir "$dir" {{args}}
+
+# Stop and delete a stack (containers, configs, secrets, state; never media) to reinstall it; --yes skips the prompt (needs sudo)
+clean-stack stack_dir="" *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir=""
+    yes=0
+    for a in {{stack_dir}} {{args}}; do
+        case "$a" in
+            -y|--yes) yes=1 ;;
+            -*) echo "Unknown option: $a" >&2; exit 2 ;;
+            *) dir="$a" ;;
+        esac
+    done
+    pointer="$(sudo cat /etc/arr-stack/stack_dir 2>/dev/null || true)"
+    if [ -z "$dir" ]; then dir="${ARR_STACK_DIR:-}"; fi
+    if [ -z "$dir" ]; then dir="$pointer"; fi
+    if [ -z "$dir" ]; then dir="/opt/arr-stack"; fi
+    dir="$(realpath -m "$dir")"
+    if ! sudo test -d "$dir"; then echo "No stack directory at $dir" >&2; exit 1; fi
+    # Guard against deleting a directory that is not an arr-stack
+    if ! sudo test -f "$dir/state.json" && ! sudo test -f "$dir/docker-compose.yml"; then
+        echo "$dir has no state.json or docker-compose.yml; refusing to delete it" >&2
+        exit 1
+    fi
+    echo "This deletes $dir (configs, secrets, state.json, .venv) and its containers."
+    echo "Media folders are not touched."
+    if [ "$yes" -ne 1 ]; then
+        read -r -p "Type the directory name ($(basename "$dir")) to confirm: " answer
+        if [ "$answer" != "$(basename "$dir")" ]; then echo "Aborted."; exit 1; fi
+    fi
+    if sudo test -f "$dir/docker-compose.yml"; then
+        echo "Stopping containers..."
+        sudo env -u COMPOSE_FILE docker compose --project-directory "$dir" -f "$dir/docker-compose.yml" down --remove-orphans || true
+    fi
+    echo "Deleting $dir..."
+    sudo rm -rf -- "$dir"
+    # Per-install files in /etc/arr-stack belong to the recorded stack only
+    if [ -n "$pointer" ] && [ "$(realpath -m "$pointer")" = "$dir" ]; then
+        echo "Removing /etc/arr-stack/stack_dir and per-install keys..."
+        sudo rm -f /etc/arr-stack/stack_dir /etc/arr-stack/.jellyfin_apikey /etc/arr-stack/.gluetun.env
+    fi
+    if grep -q "# BEGIN ARR-STACK MANAGED MOUNT" /etc/fstab 2>/dev/null; then
+        echo "Note: /etc/fstab still has the managed NAS mount block, and the Docker"
+        echo "drop-in arr-mounts.conf may exist. Left in place; remove them by hand if unwanted."
+    fi
+    echo "Done. Reinstall with: sudo ./install.sh --stack-dir $dir"
