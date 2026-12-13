@@ -11,11 +11,18 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from arr_installer.configurators.homepage_auth import (
+    caddyfile_username,
+    default_homepage_username,
+    validate_homepage_password,
+    validate_homepage_username,
+)
 from arr_installer.constants import (
     DEFAULT_LOCAL_INCOMPLETE_DIR,
     DEFAULT_LOCAL_MEDIA_DIR,
     DEFAULT_NAS_MOUNT_POINT,
     GLUETUN_ENV_FILE,
+    HOMEPAGE_CADDYFILE,
     RECYCLARR_PRESETS,
     VPN_ROUTABLE_APPS,
 )
@@ -968,6 +975,13 @@ def _render_summary(
         else f"{state.admin_username} (preserving existing passwords)"
     )
     table.add_row("Web UI Login", auth_desc)
+    if "homepage" in state.apps:
+        table.add_row(
+            "Homepage Login",
+            f"{state.homepage_username} / ••••••••"
+            if result.secrets.homepage_password
+            else f"{state.homepage_username} (keeping the saved password)",
+        )
     table.add_row("Timezone", state.timezone)
     if "recyclarr" in state.apps and ("radarr" in state.apps or "sonarr" in state.apps):
         table.add_row(
@@ -1182,6 +1196,70 @@ def _prompt_unified_credentials(
         print("Passwords did not match. Please try again.")
 
 
+def _prompt_homepage_credentials(
+    existing: StackState | None,
+    apps: list[str],
+    secrets: RuntimeSecrets,
+    admin_username: str,
+    *,
+    caddyfile: Path = HOMEPAGE_CADDYFILE,
+) -> str:
+    """Ask for the Homepage dashboard login, which must differ from the stack admin login.
+
+    Returns the dashboard username. A saved login can be kept on re-runs, unless its user
+    now clashes with the admin user.
+    """
+    saved_user = caddyfile_username(caddyfile)
+    default_user = (
+        existing.homepage_username
+        if existing and existing.homepage_username
+        else default_homepage_username(admin_username)
+    )
+    if "homepage" not in apps:
+        return default_user
+    if validate_homepage_username(default_user, admin_username):
+        default_user = default_homepage_username(admin_username)
+
+    if saved_user and validate_homepage_username(saved_user, admin_username) is None:
+        keep = _ask(
+            questionary.confirm(
+                f"Keep the Homepage dashboard login for '{saved_user}'?",
+                default=True,
+                style=_STYLE,
+            )
+        )
+        if keep:
+            return saved_user
+
+    print(
+        "Homepage shows your API keys and stack status, so it gets its own login, "
+        "separate from the *arr admin login."
+    )
+    username = _ask(
+        questionary.text(
+            "Choose a Homepage dashboard username:",
+            default=default_user,
+            validate=lambda v: validate_homepage_username(v.strip(), admin_username) or True,
+            style=_STYLE,
+        )
+    ).strip()
+
+    while True:
+        password = _ask(
+            questionary.password(
+                "Choose a Homepage dashboard password:",
+                validate=lambda v: validate_homepage_password(v, secrets.admin_password) or True,
+                style=_STYLE,
+            )
+        )
+        confirm = _ask(questionary.password("Confirm Homepage dashboard password:", style=_STYLE))
+        if password == confirm:
+            secrets.homepage_username = username
+            secrets.homepage_password = password
+            return username
+        print("Passwords did not match. Please try again.")
+
+
 def run_wizard(
     sys_info: SystemInfo,
     existing: StackState | None,
@@ -1219,6 +1297,7 @@ def run_wizard(
 
     # 4. Unified Web UI credentials upfront for ALL selected apps
     admin_username = _prompt_unified_credentials(existing, apps, secrets)
+    homepage_username = _prompt_homepage_credentials(existing, apps, secrets, admin_username)
 
     # 5. Storage & NAS discovery
     storage = _prompt_storage(existing, apps, secrets, console)
@@ -1305,6 +1384,7 @@ def run_wizard(
         pgid=existing.pgid if existing else sys_info.default_gid,
         username=existing.username if existing else sys_info.default_user,
         admin_username=admin_username,
+        homepage_username=homepage_username,
         timezone=timezone,
         recyclarr_preset=recyclarr_preset,
         jellyfin_hw_transcoding=hw_transcoding and sys_info.has_dri,

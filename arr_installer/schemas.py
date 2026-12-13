@@ -282,6 +282,11 @@ class RuntimeSecrets(Schema):
     # Stack admin
     admin_username: str = Field(default="admin", description="Admin user for every app's web UI.")
     admin_password: str = _secret("Admin password for every app's web UI.")
+    # Homepage dashboard login (kept apart from the stack admin login)
+    homepage_username: str = Field(default="", description="Homepage dashboard login user.")
+    homepage_password: str = _secret(
+        "Homepage dashboard password; empty keeps the saved login, or generates one."
+    )
     # NAS
     smb_password: str = _secret("Password for NasConfig.smb_username.")
     # Jellyfin
@@ -368,6 +373,10 @@ class StackState(Schema):
     pgid: int = Field(default=1000, description="Group id the containers run as (PGID).")
     username: str = Field(default="ubuntu", description="Host user that owns the stack files.")
     admin_username: str = Field(default="admin", description="Admin user for the app web UIs.")
+    homepage_username: str = Field(
+        default="dashboard",
+        description="User for the Homepage dashboard login; differs from admin_username.",
+    )
     timezone: str = Field(default="Etc/UTC", description="IANA timezone passed to containers (TZ).")
     recyclarr_preset: str = Field(
         default="hd_1080p", description="Key into RECYCLARR_PRESETS (hd_1080p, uhd_4k, both)."

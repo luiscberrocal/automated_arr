@@ -22,6 +22,12 @@ SECRETS_DIR = STACK_DIR / "secrets"
 GLUETUN_ENV_FILE = SECRETS_DIR / ".gluetun.env"
 # Where installers before the snap Docker fix kept it; moved on the next run.
 LEGACY_GLUETUN_ENV_FILE = SMB_CREDENTIALS_DIR / ".gluetun.env"
+# Homepage has no login of its own: a Caddy proxy in front of it asks for one.
+HOMEPAGE_AUTH_DIR = CONFIG_DIR / "homepage-auth"
+HOMEPAGE_CADDYFILE = HOMEPAGE_AUTH_DIR / "Caddyfile"
+# Password the installer generated when none was given (unattended runs only).
+HOMEPAGE_PASSWORD_FILE = SECRETS_DIR / ".homepage_password"
+DEFAULT_HOMEPAGE_USERNAME = "dashboard"
 
 FSTAB_PATH = Path("/etc/fstab")
 FSTAB_BEGIN_MARKER = "# BEGIN ARR-STACK MANAGED MOUNT"

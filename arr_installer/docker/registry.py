@@ -141,6 +141,17 @@ APP_REGISTRY: dict[str, AppDefinition] = {
         health_path="/",
         internal_url="http://homepage:3000",
     ),
+    "homepage_auth": AppDefinition(
+        id="homepage_auth",
+        name="Homepage Login",
+        description="Caddy reverse proxy asking for a login before showing Homepage",
+        image=image_ref(_PINS, "homepage_auth"),
+        port=None,
+        default_selected=False,
+        category="proxy",
+        health_path="",
+        internal_url="",
+    ),
     "gluetun": AppDefinition(
         id="gluetun",
         name="Gluetun VPN",
@@ -154,4 +165,5 @@ APP_REGISTRY: dict[str, AppDefinition] = {
     ),
 }
 
-APP_ORDER: list[str] = [k for k, v in APP_REGISTRY.items() if v.category != "vpn"]
+# Gluetun and the Homepage login proxy come with other choices; they are not apps to pick.
+APP_ORDER: list[str] = [k for k, v in APP_REGISTRY.items() if v.category not in ("vpn", "proxy")]

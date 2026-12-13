@@ -20,6 +20,10 @@ Interactive, TRaSH-Guides-compliant `*arr` stack installer, NAS share discoverer
   - **Homepage** (`:3000`) — Auto-wired dashboard with live `*arr`/downloader/Jellyfin widgets, Docker container status, and host/storage stats
 - **Single Unified Login Chosen Upfront**:
   - Choose one admin username and password at the very start of the wizard — automatically applied across Radarr, Sonarr, Lidarr, Prowlarr, SABnzbd, qBittorrent, and Jellyfin so there's no per-app password setup needed later.
+- **Homepage Dashboard Login (on by default)**:
+  - Homepage has no login of its own, so the installer puts a small Caddy proxy (`homepage-auth`) in front of it on `:3000` and Homepage itself is not published. The dashboard shows your API keys and stack status, so it gets its **own** username and password: the wizard refuses the `*arr` admin username or password. The default username is `dashboard`.
+  - The password is stored only as a bcrypt hash, in `config/homepage-auth/Caddyfile` (root-only). On re-runs you can keep the saved login or set a new one.
+  - With `--config`, set `secrets.homepage_username` and `secrets.homepage_password`. If no password is given and none is saved, one is generated and saved root-only in `secrets/.homepage_password` in the stack directory.
 - **Optional Guided Indexer Setup (Prowlarr)**:
   - Tick popular Usenet indexers (**NZBgeek, NzbPlanet, DrunkenSlug, NZBFinder, DOGnzb, altHUB**, or Custom Newznab) and/or Torrent indexers (**YTS, EZTV, 1337x, Nyaa.si**, or Custom Torznab) right in the wizard — Prowlarr automatically syncs them straight into Radarr, Sonarr, and Lidarr.
 - **Local or Auto-Discovered NAS Storage**:

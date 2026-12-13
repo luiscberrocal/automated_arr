@@ -78,6 +78,12 @@ image = "ghcr.io/gethomepage/homepage"
 tag = "v2.10.0"
 strategy = "semver"
 
+[images.homepage_auth]
+# Caddy reverse proxy that puts a login (basic auth) in front of Homepage.
+image = "caddy"
+tag = "2.11.9"
+strategy = "semver"
+
 [images.gluetun]
 image = "qmcgaw/gluetun"
 tag = "v3.41.3"

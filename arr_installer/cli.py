@@ -13,6 +13,10 @@ from rich.console import Console
 from arr_installer.configurators.base import wait_for_http
 from arr_installer.configurators.bazarr import configure_bazarr
 from arr_installer.configurators.homepage import configure_homepage
+from arr_installer.configurators.homepage_auth import (
+    default_homepage_username,
+    write_homepage_auth,
+)
 from arr_installer.configurators.jellyfin import configure_jellyfin
 from arr_installer.configurators.lidarr import configure_lidarr
 from arr_installer.configurators.prowlarr import configure_prowlarr
@@ -24,6 +28,7 @@ from arr_installer.configurators.sonarr import configure_sonarr
 from arr_installer.constants import (
     CONFIG_DIR,
     GLUETUN_ENV_FILE,
+    HOMEPAGE_AUTH_DIR,
     LEGACY_GLUETUN_ENV_FILE,
     STACK_DIR,
     VPN_ROUTABLE_APPS,
@@ -96,6 +101,12 @@ def _load_non_interactive(
     secrets_raw = raw.get("secrets", {})
     admin_user = secrets_raw.get("admin_username") or state.admin_username or "admin"
     state.admin_username = admin_user
+    if secrets_raw.get("homepage_username"):
+        state.homepage_username = secrets_raw["homepage_username"]
+    elif "homepage_username" not in raw:
+        state.homepage_username = (
+            existing.homepage_username if existing else default_homepage_username(admin_user)
+        )
     indexers = [
         IndexerSpec(
             schema_name=item["schema_name"],
@@ -109,6 +120,8 @@ def _load_non_interactive(
     secrets = RuntimeSecrets(
         admin_username=admin_user,
         admin_password=secrets_raw.get("admin_password", ""),
+        homepage_username=state.homepage_username,
+        homepage_password=secrets_raw.get("homepage_password", ""),
         smb_password=secrets_raw.get("smb_password", ""),
         jellyfin_username=secrets_raw.get("jellyfin_username", ""),
         jellyfin_password=secrets_raw.get("jellyfin_password", ""),
@@ -273,6 +286,10 @@ def execute_deployment(
         GLUETUN_ENV_FILE.unlink(missing_ok=True)
         LEGACY_GLUETUN_ENV_FILE.unlink(missing_ok=True)
 
+    if "homepage" in state.apps:
+        # The proxy mounts this file: it must exist before the stack starts.
+        write_homepage_auth(state, result.secrets, console, dry_run=dry_run)
+
     write_compose_files(state, console, dry_run=dry_run)
     compose_up(console, pull=True, dry_run=dry_run)
 
@@ -283,6 +300,9 @@ def execute_deployment(
             if cfg.exists():
                 shutil.rmtree(cfg)
                 console.print(f"[dim]Removed config directory {cfg}[/dim]")
+            if app_id == "homepage" and HOMEPAGE_AUTH_DIR.exists():
+                shutil.rmtree(HOMEPAGE_AUTH_DIR)
+                console.print(f"[dim]Removed config directory {HOMEPAGE_AUTH_DIR}[/dim]")
 
     if dry_run:
         console.print("\n[bold green]Dry-run completed without making system changes.[/bold green]")

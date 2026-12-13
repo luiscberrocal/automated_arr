@@ -312,6 +312,20 @@ services:
       - ${CONFIG_DIR}/homepage:/app/config
       - ${MEDIA_ROOT}:/data:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
+    # Not published: only the login proxy below reaches Homepage.
+    expose:
+      - "3000"
+    networks:
+      - {{ network }}
+
+  homepage-auth:
+    image: {{ registry["homepage_auth"].image }}
+    container_name: homepage-auth
+    restart: unless-stopped
+    depends_on:
+      - homepage
+    volumes:
+      - ${CONFIG_DIR}/homepage-auth/Caddyfile:/etc/caddy/Caddyfile:ro
     ports:
       - "3000:3000"
     networks:

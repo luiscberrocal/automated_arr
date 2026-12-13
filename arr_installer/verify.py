@@ -279,7 +279,9 @@ def run_verification(
     if "homepage" in state.apps:
         console.print(
             f"  • Open your [bold]Homepage[/bold] dashboard at [cyan]http://{primary_ip}:3000[/cyan] "
-            "for live *arr queues, library counts, VPN & system stats!"
+            "for live *arr queues, library counts, VPN & system stats! Sign in as "
+            f"[bold]{state.homepage_username}[/bold] (the dashboard login, separate from the "
+            "apps' admin login)."
         )
     if "seerr" in state.apps:
         console.print(

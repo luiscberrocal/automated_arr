@@ -44,7 +44,12 @@ def test_compose_includes_extra_services() -> None:
 
     assert "8191:8191" in services["flaresolverr"]["ports"]
 
-    assert "3000:3000" in services["homepage"]["ports"]
+    # Homepage is only reachable through its login proxy.
+    assert "ports" not in services["homepage"]
+    auth = services["homepage-auth"]
+    assert auth["image"].startswith("caddy:")
+    assert "3000:3000" in auth["ports"]
+    assert "${CONFIG_DIR}/homepage-auth/Caddyfile:/etc/caddy/Caddyfile:ro" in auth["volumes"]
     assert services["homepage"]["user"] == "${PUID}:${PGID}"
     assert "983" in services["homepage"]["group_add"]
     assert "HOMEPAGE_ALLOWED_HOSTS=*" in services["homepage"]["environment"]
