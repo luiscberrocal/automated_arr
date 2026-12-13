@@ -27,6 +27,28 @@ _JINJA_ENV = Environment(
 )
 
 
+def flaresolverr_routes_via_vpn(state: StackState) -> bool:
+    """FlareSolverr follows Prowlarr through Gluetun.
+
+    Cloudflare ``cf_clearance`` cookies are bound to the solving IP, so FlareSolverr must
+    exit from the same public IP as Prowlarr (and must not leak the host IP).
+    """
+    return (
+        "flaresolverr" in state.apps
+        and "prowlarr" in state.apps
+        and state.vpn.routes_app("prowlarr")
+    )
+
+
+def flaresolverr_internal_url(state: StackState) -> str:
+    """URL Prowlarr uses to reach FlareSolverr (shared netns when both are on Gluetun)."""
+    return (
+        "http://localhost:8191"
+        if flaresolverr_routes_via_vpn(state)
+        else "http://flaresolverr:8191"
+    )
+
+
 def render_compose_yaml(
     state: StackState,
     *,
@@ -57,6 +79,7 @@ def render_compose_yaml(
         gluetun_env_file=str(gluetun_env_file),
         qbit_via_vpn=vpn.routes_app("qbittorrent") and "qbittorrent" in state.apps,
         prowlarr_via_vpn=vpn.routes_app("prowlarr") and "prowlarr" in state.apps,
+        flaresolverr_via_vpn=flaresolverr_routes_via_vpn(state),
     )
 
 

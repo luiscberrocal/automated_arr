@@ -257,8 +257,9 @@ def test_vpn_routing_changes_internal_hosts(deps: SimpleNamespace) -> None:
         routed_apps=["qbittorrent", "prowlarr"],
         firewall_vpn_input_ports=" 51413 , 6881",
     )
-    state = StackStateFactory(apps=["qbittorrent", "radarr", "prowlarr"], vpn=vpn)
+    state = StackStateFactory(apps=["qbittorrent", "radarr", "prowlarr", "flaresolverr"], vpn=vpn)
     cli.execute_deployment(_result(state), None, SYS_INFO, QUIET)
+    assert deps.configure_prowlarr.calls[0][1]["flaresolverr_url"] == "http://localhost:8191"
     qbit_kwargs = deps.configure_qbittorrent.calls[0][1]
     assert qbit_kwargs["via_vpn"] is True
     assert qbit_kwargs["vpn_port_forwarding"] is True

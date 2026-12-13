@@ -13,7 +13,7 @@ import yaml
 from arr_installer.configurators.bazarr import configure_bazarr
 from arr_installer.configurators.homepage import configure_homepage
 from arr_installer.configurators.prowlarr import configure_prowlarr
-from arr_installer.docker.compose import render_compose_yaml
+from arr_installer.docker.compose import flaresolverr_internal_url, render_compose_yaml
 from arr_installer.models import IndexerSpec, StackState, VpnConfig
 from rich.console import Console
 
@@ -50,6 +50,42 @@ def test_compose_includes_extra_services() -> None:
     assert "HOMEPAGE_ALLOWED_HOSTS=*" in services["homepage"]["environment"]
     assert "/var/run/docker.sock:/var/run/docker.sock:ro" in services["homepage"]["volumes"]
     assert "${MEDIA_ROOT}:/data:ro" in services["homepage"]["volumes"]
+
+
+def test_flaresolverr_routed_through_gluetun_with_prowlarr() -> None:
+    state = StackState(
+        apps=["prowlarr", "flaresolverr"],
+        vpn=VpnConfig(
+            enabled=True,
+            provider="protonvpn",
+            vpn_type="wireguard",
+            routed_apps=["qbittorrent", "prowlarr"],
+        ),
+    )
+    services = yaml.safe_load(render_compose_yaml(state))["services"]
+
+    flare = services["flaresolverr"]
+    assert flare["network_mode"] == "service:gluetun"
+    assert "ports" not in flare
+    assert "networks" not in flare
+    assert flare["depends_on"]["gluetun"]["condition"] == "service_healthy"
+    assert "8191:8191" in services["gluetun"]["ports"]
+    assert flaresolverr_internal_url(state) == "http://localhost:8191"
+
+
+def test_flaresolverr_stays_on_bridge_when_prowlarr_not_routed() -> None:
+    state = StackState(
+        apps=["prowlarr", "flaresolverr", "qbittorrent"],
+        vpn=VpnConfig(
+            enabled=True, provider="protonvpn", vpn_type="wireguard", routed_apps=["qbittorrent"]
+        ),
+    )
+    services = yaml.safe_load(render_compose_yaml(state))["services"]
+
+    assert "network_mode" not in services["flaresolverr"]
+    assert "8191:8191" in services["flaresolverr"]["ports"]
+    assert "8191:8191" not in services["gluetun"]["ports"]
+    assert flaresolverr_internal_url(state) == "http://flaresolverr:8191"
 
 
 def test_bazarr_configurator(tmp_path: Path) -> None:

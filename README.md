@@ -16,7 +16,7 @@ Interactive, TRaSH-Guides-compliant `*arr` stack installer, NAS share discoverer
   - **Recyclarr** (daily cron) — Official TRaSH Guides Quality Profiles & Custom Formats sync for Radarr & Sonarr
   - **Bazarr** (`:6767`) — Automatic subtitle downloader (auto-linked to Radarr, Sonarr & unified login)
   - **Seerr** (`:5055`) — Netflix-style media request portal (official Jellyseerr successor) for Jellyfin, Radarr & Sonarr
-  - **FlareSolverr** (`:8191`) — Cloudflare challenge proxy (auto-linked as a Prowlarr indexer proxy with tag `flaresolverr`)
+  - **FlareSolverr** (`:8191`) — Cloudflare challenge proxy (auto-linked as a Prowlarr indexer proxy with tag `flaresolverr`; when Prowlarr is routed through Gluetun, FlareSolverr is too, so Cloudflare clearance cookies match Prowlarr's VPN IP and your home IP is never exposed)
   - **Homepage** (`:3000`) — Auto-wired dashboard with live `*arr`/downloader/Jellyfin widgets, Docker container status, and host/storage stats
 - **Single Unified Login Chosen Upfront**:
   - Choose one admin username and password at the very start of the wizard — automatically applied across Radarr, Sonarr, Lidarr, Prowlarr, SABnzbd, qBittorrent, and Jellyfin so there's no per-app password setup needed later.

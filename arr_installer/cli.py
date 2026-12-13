@@ -27,7 +27,13 @@ from arr_installer.constants import (
     LEGACY_GLUETUN_ENV_FILE,
     STACK_DIR,
 )
-from arr_installer.docker.compose import compose_down, compose_up, write_compose_files
+from arr_installer.docker.compose import (
+    compose_down,
+    compose_up,
+    flaresolverr_internal_url,
+    flaresolverr_routes_via_vpn,
+    write_compose_files,
+)
 from arr_installer.docker.vpn import (
     build_gluetun_secret_env,
     install_custom_openvpn_config,
@@ -310,10 +316,13 @@ def execute_deployment(
             console=console,
         )
 
+    flaresolverr_url: str | None = None
     if "flaresolverr" in state.apps:
+        flaresolverr_url = flaresolverr_internal_url(state)
         wait_for_http("http://127.0.0.1:8191/health", timeout=60.0)
+        via = " (via Gluetun VPN)" if flaresolverr_routes_via_vpn(state) else ""
         console.print(
-            "[green]✓[/green] FlareSolverr ready on [cyan]http://flaresolverr:8191[/cyan]."
+            f"[green]✓[/green] FlareSolverr ready on [cyan]{flaresolverr_url}[/cyan]{via}."
         )
 
     if "prowlarr" in state.apps:
@@ -323,7 +332,7 @@ def execute_deployment(
             admin_creds=admin_creds,
             indexers=result.secrets.indexers,
             prowlarr_internal_url=prowlarr_internal_url,
-            flaresolverr_url="http://flaresolverr:8191" if "flaresolverr" in state.apps else None,
+            flaresolverr_url=flaresolverr_url,
             console=console,
         )
 

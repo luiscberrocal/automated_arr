@@ -46,3 +46,16 @@ images-check:
 # Rewrite stale image pins in images.toml to the newest upstream versions
 images-update:
     uv run python -m arr_installer.docker.image_check --update
+
+# Stack dir: argument > $ARR_STACK_DIR > /etc/arr-stack/stack_dir > /opt/arr-stack
+# Recreate all arr-stack containers so compose changes apply (needs sudo)
+restart-stack stack_dir="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir="{{stack_dir}}"
+    if [ -z "$dir" ]; then dir="${ARR_STACK_DIR:-}"; fi
+    if [ -z "$dir" ]; then dir="$(sudo cat /etc/arr-stack/stack_dir 2>/dev/null || true)"; fi
+    if [ -z "$dir" ]; then dir="/opt/arr-stack"; fi
+    echo "Recreating arr-stack containers in $dir"
+    sudo env -u COMPOSE_FILE docker compose --project-directory "$dir" -f "$dir/docker-compose.yml" up -d --force-recreate --remove-orphans
+    sudo env -u COMPOSE_FILE docker compose --project-directory "$dir" -f "$dir/docker-compose.yml" ps
